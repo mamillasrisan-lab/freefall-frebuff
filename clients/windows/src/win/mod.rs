@@ -10,10 +10,36 @@ pub mod probe;
 
 use freefall_client_core::backend::Backends;
 use freefall_client_core::privacy::TargetBinding;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx,
+};
+use windows::Win32::UI::Accessibility::{CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows::core::Interface;
 
 use crate::winlist;
+
+/// UIA connection and transaction timeout for this client's own calls: a hung
+/// target app must not hold a read or a press for UIA's default 20 s.
+const UIA_TIMEOUT_MS: u32 = 2_000;
+
+/// The client's UI Automation object: CUIAutomation8, or CUIAutomation on a
+/// system without it, with the short timeouts above.
+pub fn uia_client() -> windows::core::Result<IUIAutomation> {
+    // SAFETY: COM (MTA) is initialized by win::init.
+    let uia: IUIAutomation = unsafe {
+        CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+            .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
+    }?;
+    if let Ok(uia2) = uia.cast::<IUIAutomation2>() {
+        // SAFETY: plain setters on this client's own UIA object.
+        unsafe {
+            let _ = uia2.SetConnectionTimeout(UIA_TIMEOUT_MS);
+            let _ = uia2.SetTransactionTimeout(UIA_TIMEOUT_MS);
+        }
+    }
+    Ok(uia)
+}
 
 /// Once per process, on the thread that runs the session: per-monitor DPI
 /// awareness (every coordinate is a physical pixel) and a COM apartment.

@@ -219,9 +219,9 @@ fn typed(text: String) -> Result<String, String> {
 /// listed here is passed on as written, and a backend that does not know it
 /// refuses it. `backspace` stays a key of its own (the brain's name for it is
 /// "delete", the macOS one). On Windows the word `delete` is the forward
-/// Delete key, as in the brain (public issue #63); aligning the clients' key
-/// maps with that is left to public PR #280. So no name here maps to
-/// `delete`: `bksp` stays Backspace when `delete` changes.
+/// Delete key, as in the brain (public issue #63): the Windows client's key
+/// map sends it as VK_DELETE, and `backspace` as VK_BACK. So no name here maps
+/// to `delete`: `bksp` stays Backspace.
 const KEY_ALIASES: &[(&str, &str)] = &[
     ("command", "cmd"),
     ("meta", "cmd"),

@@ -207,8 +207,10 @@ impl Stream {
     /// The newest frame, read back. Waits for the first frame of a capture;
     /// later, an unchanged screen reuses the previous one.
     fn latest(&mut self, d3d: &D3d) -> Result<&Bgra, String> {
+        // Only a running capture that has not sent its first frame yet is
+        // worth waiting for; a capture that failed to start fails at once.
         let mut deadline = Instant::now()
-            + if self.last.is_none() {
+            + if self.last.is_none() && self.waiting {
                 FIRST_FRAME_WAIT
             } else {
                 Duration::ZERO
@@ -230,9 +232,17 @@ impl Stream {
                         // A capture always sends a first frame: start one at the
                         // new size and wait for it. Once per size, so this cannot
                         // loop; without that frame the cut-off one stands (still
-                        // only this item's own pixels).
-                        let (pool, session, newest) = Self::start(d3d, &self.item, content)?;
+                        // only this item's own pixels). The old capture is closed
+                        // first: Windows 10 never sends a frame to one started
+                        // while another capture of the same item is still open.
+                        // If the new one fails, no old picture is left either.
                         self.close();
+                        let started = Self::start(d3d, &self.item, content);
+                        if started.is_err() {
+                            self.last = None;
+                            self.waiting = false;
+                        }
+                        let (pool, session, newest) = started?;
                         (self.pool, self.session, self.newest, self.size) = (pool, session, newest, content);
                         self.regrown = Some(content);
                         self.waiting = true;

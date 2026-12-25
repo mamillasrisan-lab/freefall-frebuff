@@ -37,6 +37,7 @@ Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or l
 
 <p>
   <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-macOS.dmg"><img src="https://img.shields.io/badge/Download-Freefall%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Freefall for macOS (DMG)"></a>
+  <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-windows-x64.msi"><img src="https://img.shields.io/badge/Download-Freefall%20for%20Windows%20(MSI)-0078D4?style=for-the-badge" alt="Download Freefall for Windows (MSI)"></a>
 </p>
 
 <p align="center">
@@ -73,6 +74,8 @@ open app/build/Freefall.app
 2. Open System Settings > Privacy & Security and click **Open Anyway** (on macOS 14 you can instead right-click the app and choose **Open**).
 
 Once is enough. The one-line installer skips this step: it checks the download against the release's `SHA256SUMS` first and only then clears the quarantine flag on Freefall.app.
+
+**First open on Windows (preview).** Download `Freefall-windows-x64.msi` above, check it if you like, and run it. It is not signed yet, so SmartScreen may warn the first time: click **More info**, then **Run anyway**. Next, give Freefall a model key in a terminal, for example `setx OPENROUTER_API_KEY YOUR_KEY_HERE`. If the "Freefall brain" window is already open, close it on the taskbar first, so the next start reads the key. Then open **Freefall** from the Start menu and type a task: it plans the steps and shows what it would do, and clicks or types nothing. To let it act in one app, open that app (for example Notepad) and run `freefall-windows --mode background --private notepad --text "..."` in a new terminal; the first run names the services that get your screen and asks you to agree once. Esc twice stops a task. `freefall-windows --help` lists the options.
 
 ### Check a download
 
