@@ -10,6 +10,7 @@ check all of that and remove it (check-msi.ps1). These tests read the files;
 the MSI is built and installed on Windows in CI.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -341,22 +342,38 @@ def test_the_launcher_asks_again_after_blank_and_quoted_only_lines(tmp_path):
     script = script.replace('"%CLIENT%" --fake', 'call "%CLIENT%" --fake')
     script = script.replace(tail, ':send\n"!CLIENT!" --text "!BODY!!TAIL!"\nendlocal\nexit /b 0\n', 1)
     (here / "freefall.cmd").write_text(script, encoding="ascii")
-    # The probe (--fake) says the brain answers; the task call records the
-    # second argument it was given and ends the run.
-    client = '@echo off\nif "%~1"=="--fake" exit /b 0\n>"%~dp0task.txt" echo %~2\nexit /b 0\n'
-    (here / "bin/freefall-windows.cmd").write_text(client, encoding="ascii")
-    task = r"open C:\Windows"
-    stdin = '""\n   \n\t\t\n"\n' + task + "\n"
-    done = subprocess.run(
-        ["cmd.exe", "/d", "/c", "call", str(here / "freefall.cmd")],
-        input=stdin,
-        capture_output=True,
-        text=True,
-        timeout=120,
+    # The probe (--fake) says the brain answers; the task call hands the raw
+    # arguments to a real Python process, whose C runtime parses the command
+    # line as the client's does, and ends the run.
+    dumper = here / "bin/dump.py"
+    dumper.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "Path(__file__).with_name('args.json').write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n",
+        encoding="ascii",
     )
+    client = f'@echo off\nif "%~1"=="--fake" exit /b 0\n"{sys.executable}" "%~dp0dump.py" %*\nexit /b 0\n'
+    (here / "bin/freefall-windows.cmd").write_text(client, encoding="ascii")
+    # Ends in a backslash: Windows halves a run of backslashes before the
+    # closing quote unless the launcher doubles it, so the client would get a
+    # literal quote instead of the backslash.
+    task = "open C:\\Windows\\Temp\\"
+    # set /p reads one line per call from a redirected file, and needs CRLF
+    # there; from a pipe it takes only the first line and drops the rest.
+    lines = ['""', "   ", "\t\t", '"', task]
+    input_file = tmp_path / "input.txt"
+    input_file.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    with input_file.open("rb") as stdin:
+        done = subprocess.run(
+            ["cmd.exe", "/d", "/c", "call", str(here / "freefall.cmd")],
+            stdin=stdin,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
     assert done.returncode == 0, done.stdout + done.stderr
-    got = (here / "bin/task.txt").read_text(encoding="ascii").strip()
-    assert got == task, (got, task)
+    got = json.loads((here / "bin/args.json").read_text(encoding="utf-8"))
+    assert got == ["--text", task], (got, task)
 
 
 def test_ci_and_release_install_check_and_remove_the_msi():

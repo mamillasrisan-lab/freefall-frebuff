@@ -66,23 +66,28 @@ fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
 
 /// The window is the bound instance's (same pid, same start time), including
 /// a Store app's frame and title bar, which ApplicationFrameHost.exe owns.
+/// A child of another process, even under the target's own window or Store
+/// frame (a WebView2 or browser embed), is not the target's.
 fn owned_by(h: HWND, target: TargetBinding) -> bool {
     if h.0.is_null() {
         return false;
     }
-    // Check the window's process before opening the target process: most
-    // windows seen while enumerating children belong to another app.
-    let pid = if probe::pid_of(h) == target.pid {
-        target.pid
+    let pid = probe::pid_of(h);
+    let owned = if pid == target.pid {
+        true
     } else {
         // SAFETY: GetAncestor is a read-only query; a stale handle returns null.
         let root = unsafe { GetAncestor(h, GA_ROOT) };
-        if root.0.is_null() {
-            return false;
-        }
-        probe::owner_of(root).0
+        !root.0.is_null()
+            && winlist::belongs_to_target(
+                pid,
+                root.0 as isize,
+                probe::pid_of(root),
+                probe::owner_of(root),
+                target.pid,
+            )
     };
-    pid == target.pid && probe::start_time(target.pid) == Some(target.start_time)
+    owned && probe::start_time(target.pid) == Some(target.start_time)
 }
 
 fn class_name(h: HWND) -> String {

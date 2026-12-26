@@ -9,6 +9,7 @@ runtime calls that read text on Windows, and they also run on macOS and Linux.
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 from freefall import cli, update
@@ -75,7 +76,7 @@ def test_doctor_tool_output_is_decoded_as_utf8_with_replacement(monkeypatch):
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    result = cli._run_quiet(["/usr/bin/true"])
+    result = cli._run_quiet([sys.executable, "-c", "pass"])
     assert result is not None and result.returncode == 0
     assert calls[0]["encoding"] == "utf-8"
     assert calls[0]["errors"] == "replace"
