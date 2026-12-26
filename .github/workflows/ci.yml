@@ -191,6 +191,24 @@ jobs:
       - name: swift build and swift test
         run: make ci-swift
 
+  # Same Swift checks on a self-hosted macOS runner, when hosted macOS runners
+  # are not available. Manual runs only (`workflow_dispatch`), never a gate.
+  swift-self-hosted:
+    name: swift-self-hosted
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          sw_vers
+          swift --version
+      - name: swift build and swift test
+        run: make ci-swift
+
   # A clean Mac, the way a user starts: one command, then the doctor. CI only:
   # it writes the app's settings, so `make ci` never runs it on a dev machine.
   install:
