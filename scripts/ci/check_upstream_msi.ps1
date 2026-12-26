@@ -207,3 +207,5 @@ try {
 }
 if ($Failure) { throw $Failure }
 Write-Host "upstream MSI check: PASS"
+# The client probe above exited 3 (expected); do not let that code end the step.
+exit 0
