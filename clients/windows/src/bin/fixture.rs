@@ -12,7 +12,9 @@ fn main() {
 
 #[cfg(windows)]
 fn main() {
-    if let Err(e) = app::run() {
+    let hang = std::env::args().any(|a| a == "--hang");
+    let result = if hang { app::run_hung() } else { app::run() };
+    if let Err(e) = result {
         eprintln!("fixture: {e}");
         std::process::exit(1);
     }
@@ -104,6 +106,50 @@ mod app {
                 None,
             )
         }
+    }
+
+    unsafe extern "system" fn hung_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: default handling; this thread never dispatches a message anyway.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    /// A visible window on a thread that never pumps messages: a hung app,
+    /// for the UI Automation timeout test. Prints `ready pid=N` and sleeps.
+    pub fn run_hung() -> windows::core::Result<()> {
+        // SAFETY: a plain Win32 window on this thread, with no message loop.
+        unsafe {
+            let instance = GetModuleHandleW(None)?;
+            let class = w!("FreefallFixtureHung");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(hung_wndproc),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as isize as *mut _),
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class,
+                w!("Freefall Fixture Hung"),
+                WS_POPUP | WS_BORDER | WS_VISIBLE,
+                120,
+                120,
+                440,
+                200,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?;
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            println!("ready pid={}", std::process::id());
+            let _ = std::io::stdout().flush();
+            // Hung: no GetMessageW/DispatchMessageW, so no cross-process
+            // message (UI Automation's included) is ever handled.
+            std::thread::sleep(std::time::Duration::from_secs(120));
+        }
+        Ok(())
     }
 
     pub fn run() -> windows::core::Result<()> {

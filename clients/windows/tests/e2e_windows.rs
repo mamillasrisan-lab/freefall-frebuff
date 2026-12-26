@@ -108,7 +108,12 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with(&[])
+}
+
+fn fixture_with(args: &[&str]) -> Fixture {
     let mut child = Command::new(env!("CARGO_BIN_EXE_freefall-fixture"))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -1030,4 +1035,148 @@ fn background_typing_delivers_to_unfocused_child_controls_and_catches_drops() {
         .unwrap_err();
     assert!(err.starts_with("type_not_delivered: "), "{err}");
     assert!(!err.contains("456"), "error must not leak typed text: {err}");
+}
+
+/// A target app that does not pump messages must not hold a UI Automation
+/// read for UIA's default 20 s: the client's UIA object times out after 2 s.
+/// The fixture runs with `--hang`: its window exists, its thread sleeps.
+#[test]
+fn a_hung_target_app_does_not_hold_the_uia_read() {
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let fx = fixture_with(&["--hang"]);
+    let target = fixture_target(&fx);
+    let (_hwnd, [left, top, right, bottom]) = fixture_window(target);
+    let mut ax = win::ax::WinAx::new(false).unwrap();
+    let start = Instant::now();
+    let tree = ax.tree(
+        target,
+        [left as f64, top as f64, (right - left) as f64, (bottom - top) as f64],
+        [960, 540],
+    );
+    let took = start.elapsed();
+    eprintln!(
+        "UIA read of the hung window: {took:?}, {} root node(s), error {:?}",
+        tree.as_ref().map_or(0, Vec::len),
+        tree.as_ref().err()
+    );
+    assert!(took < Duration::from_secs(10), "the UIA read took {took:?}");
+    // The hung app never answered, so its controls are not in the tree.
+    if let Ok(nodes) = &tree {
+        fn has_text(nodes: &[AxNode], needle: &str) -> bool {
+            nodes.iter().any(|n| {
+                [&n.label, &n.title, &n.value]
+                    .into_iter()
+                    .flatten()
+                    .any(|v| v.contains(needle))
+                    || has_text(&n.children, needle)
+            })
+        }
+        assert!(!has_text(nodes, "Press me"), "the hung app's controls were read");
+    }
+}
+
+/// "the client starts the brain": the real binary, with no brain listening,
+/// finds the bundled brain next to it (`brain\python\python.exe` one folder
+/// above `bin\`), starts it, proves its owner token, sends no frame without
+/// `--text`, and stops the brain when it exits. The test links the job's
+/// Python (FREEFALL_PYTHON, the brain installed in it) as `brain\python`.
+#[test]
+fn the_client_starts_the_bundled_brain_next_to_it_and_stops_it_on_exit() {
+    if !enabled() {
+        return;
+    }
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::os::windows::process::CommandExt;
+
+    let python = std::env::var("FREEFALL_PYTHON")
+        .expect("FREEFALL_WINDOWS_E2E=1 needs FREEFALL_PYTHON: a Python with the brain installed");
+    // std::path::absolute, not canonicalize: no \\?\ prefix for mklink /J.
+    let python_dir = std::path::absolute(&python)
+        .expect("FREEFALL_PYTHON is a valid path")
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    /// A temporary install: `bin\freefall-windows.exe` and a junction
+    /// `brain\python` to the real Python. Drop removes the junction itself
+    /// (never what it points at) and then the temporary folder.
+    struct Install(PathBuf);
+    impl Drop for Install {
+        fn drop(&mut self) {
+            let link = self.0.join("brain").join("python");
+            let _ = Command::new("cmd")
+                .arg("/C")
+                .arg("rmdir")
+                .raw_arg(format!("\"{}\"", link.display()))
+                .status();
+            if std::fs::symlink_metadata(&link).is_err() {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+    let root = Install(std::env::temp_dir().join(format!("freefall-bundled-brain-{}", std::process::id())));
+    std::fs::create_dir_all(root.0.join("bin")).unwrap();
+    std::fs::create_dir_all(root.0.join("brain")).unwrap();
+    let exe = root.0.join("bin").join("freefall-windows.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_freefall-windows"), &exe).unwrap();
+    let link = root.0.join("brain").join("python");
+    let made = Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .raw_arg(format!("\"{}\" \"{}\"", link.display(), python_dir.display()))
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "mklink /J failed: {}{}",
+        String::from_utf8_lossy(&made.stdout),
+        String::from_utf8_lossy(&made.stderr)
+    );
+    assert!(link.join("python.exe").is_file(), "no python.exe in {}", link.display());
+
+    // A free loopback port: nothing listens there when the client starts.
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let url = format!("ws://127.0.0.1:{port}/v1/session");
+    let out = Command::new(&exe)
+        .arg("--brain")
+        .arg(&url)
+        .output()
+        .expect("run the installed client");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("with freefall/"), "{stdout}");
+    assert!(
+        stdout.contains("brain verified: it is the brain this launch started"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(freefall_client_core::runner::NO_SCREEN_SENT),
+        "{stdout}"
+    );
+
+    // It started the bundled brain...
+    let marker = "Starting the bundled brain on 127.0.0.1:";
+    let line = stderr
+        .lines()
+        .find(|l| l.starts_with(marker))
+        .unwrap_or_else(|| panic!("the client did not start the bundled brain:\n{stderr}\n{stdout}"));
+    let port = line[marker.len()..]
+        .split('.')
+        .next()
+        .unwrap_or_else(|| panic!("{line}"));
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap_or_else(|_| panic!("{line}"));
+    // ...and stopped it when it exited.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
+        assert!(
+            Instant::now() < deadline,
+            "the bundled brain still listens on {addr} after the client exited"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

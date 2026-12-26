@@ -136,6 +136,9 @@ jobs:
             echo "== $t"
             e2e --exact "$t" --test-threads=1 --nocapture
           done
+          # The library's own desktop checks (the window capture restart
+          # failure, the input hooks): one process, one test at a time.
+          rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p freefall-windows --lib -- --test-threads=1
 
   # The Linux client's real backends against a virtual display, and the
   # AppImage build (never uploaded). Linux only, so no make target.
@@ -312,3 +315,23 @@ jobs:
           python -I scripts/ci/check_msi.py tables $msi[0].FullName
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi[0].FullName
+
+  # The released upstream MSI (walidboulanouar/freefall v0.3.1), as a user
+  # gets it: downloaded from the upstream release to the runner's temp folder,
+  # its SHA-256 checked against the pinned hash and SHA256SUMS, installed,
+  # started from its Start menu entry (the Freefall window opens, the brain
+  # listens on 127.0.0.1:8765), then stopped and removed. Never built or
+  # published here. Runs on workflow_dispatch only: it needs the network and a
+  # clean runner, and is not a gate for pull requests.
+  upstream-msi:
+    name: upstream-msi
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, start and remove the released upstream MSI
+        shell: pwsh
+        run: scripts/ci/check_upstream_msi.ps1

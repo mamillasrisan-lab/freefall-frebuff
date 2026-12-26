@@ -86,3 +86,22 @@ pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backe
         probe: Box::new(probe::WinProbe),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The client's own UIA object carries the short timeouts: a hung target
+    /// app must not hold a read or a press for UIA's default 20 s.
+    #[test]
+    fn the_uia_client_uses_short_connection_and_transaction_timeouts() {
+        init().unwrap();
+        let uia = uia_client().unwrap();
+        let uia2: IUIAutomation2 = uia.cast().expect("IUIAutomation2");
+        // SAFETY: plain getters on this client's own UIA object.
+        unsafe {
+            assert_eq!(uia2.ConnectionTimeout().unwrap(), UIA_TIMEOUT_MS);
+            assert_eq!(uia2.TransactionTimeout().unwrap(), UIA_TIMEOUT_MS);
+        }
+    }
+}
