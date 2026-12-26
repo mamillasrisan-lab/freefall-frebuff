@@ -151,10 +151,14 @@ try {
   Write-Host "start: $Shortcut"
   $Clock = [System.Diagnostics.Stopwatch]::StartNew()
   Invoke-Item -LiteralPath $Shortcut
+  # The launcher's console window is titled "Freefall" ("Administrator:  Freefall"
+  # when the runner's shell is elevated); the brain's console is "Freefall brain".
+  $LauncherTitle = '^(?:Administrator:\s*)?Freefall$'
   $WindowAt = $null
   $ListenAt = $null
   while ($Clock.Elapsed.TotalSeconds -lt 90) {
-    if (-not $WindowAt -and @([UpstreamWindows]::VisibleTitles()) -ccontains "Freefall") { $WindowAt = $Clock.Elapsed.TotalSeconds }
+    $Visible = @([UpstreamWindows]::VisibleTitles())
+    if (-not $WindowAt -and @($Visible | Where-Object { $_ -cmatch $LauncherTitle }).Count -gt 0) { $WindowAt = $Clock.Elapsed.TotalSeconds }
     if (-not $ListenAt -and (Test-Listening $BrainPort)) { $ListenAt = $Clock.Elapsed.TotalSeconds }
     if ($WindowAt -and $ListenAt) { break }
     Start-Sleep -Milliseconds 500
