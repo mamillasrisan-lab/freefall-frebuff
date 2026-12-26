@@ -132,6 +132,27 @@ pub fn owner(w: &RawWindow) -> (u32, isize) {
     (w.pid, w.hwnd)
 }
 
+/// Whether a window belongs to the target app instance: its own process, or
+/// the frame and title bar of a Store app, which ApplicationFrameHost.exe
+/// owns. `root` is the window's top-level ancestor, `root_pid` its process
+/// and `root_owner` is [`owner`] of that root. Only a window of the root
+/// frame's own process counts when [`owner`] re-attributed that root to the
+/// target (`root_owner.0 == target_pid` and `root_owner.1 != root`); a window
+/// of any other process, such as a WebView2 or browser embed under the
+/// target's window or under a Store app's frame, is never the target's.
+pub fn belongs_to_target(
+    window_pid: u32,
+    root: isize,
+    root_pid: u32,
+    root_owner: (u32, isize),
+    target_pid: u32,
+) -> bool {
+    if window_pid == target_pid {
+        return true;
+    }
+    root_owner.0 == target_pid && root_owner.1 != root && window_pid == root_pid
+}
+
 impl RawWindow {
     pub fn on_screen(&self) -> bool {
         self.visible
@@ -841,6 +862,39 @@ mod tests {
         let mut other = raw(2, 7, [0, 0, 1, 1]);
         other.hosted = vec![(CORE_WINDOW_CLASS.into(), 42, 12)];
         assert_eq!(owner(&other), (7, 2));
+    }
+
+    #[test]
+    fn only_a_store_frame_lends_its_ownership_to_another_process() {
+        // A Store app's title bar is ApplicationFrameHost.exe's window (pid
+        // 500); its root frame (hwnd 1) is re-attributed to the app's
+        // CoreWindow (pid 42).
+        let mut frame = raw(1, 500, [0, 0, 300, 400]);
+        frame.class = FRAME_HOST_CLASS.into();
+        frame.frame_host = true;
+        frame.hosted = vec![(CORE_WINDOW_CLASS.into(), 42, 12)];
+        let store_frame_owner = owner(&frame);
+        assert_eq!(store_frame_owner, (42, 12));
+        assert!(
+            belongs_to_target(500, 1, 500, store_frame_owner, 42),
+            "title bar of the bound Store app"
+        );
+        // Another process's child (pid 900, a WebView2 host) under the Store
+        // frame is not the target's, even though the frame is.
+        assert!(!belongs_to_target(900, 1, 500, store_frame_owner, 42));
+        // Neither is one inside the target's own window: its root is the
+        // target's top-level window (hwnd 2, pid 42), which owner() did not
+        // re-attribute, so the child stays another process's window.
+        let plain_root = raw(2, 42, [0, 0, 300, 400]);
+        let plain_owner = owner(&plain_root);
+        assert_eq!(plain_owner, (42, 2));
+        assert!(!belongs_to_target(900, 2, 42, plain_owner, 42));
+        // Any other app's frame is never the target's.
+        assert!(!belongs_to_target(500, 1, 500, store_frame_owner, 43));
+        // A Store frame whose CoreWindow is gone stays the frame host's.
+        let mut suspended = frame;
+        suspended.hosted.clear();
+        assert!(!belongs_to_target(500, 1, 500, owner(&suspended), 42));
     }
 
     #[test]

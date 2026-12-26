@@ -103,10 +103,30 @@ set "TASK="
 set /p "TASK=What should Freefall do? "
 if not defined TASK goto ask
 rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
-rem so the task stays one argument.
+rem so the task stays one argument. A line of only quotes, spaces or tabs asks
+rem again instead of running the client with an empty task, which it refuses.
 setlocal EnableDelayedExpansion
 set "TASK=!TASK:"=!"
-"!CLIENT!" --text "!TASK!"
+if not defined TASK goto empty
+if "!TASK: =!"=="" goto empty
+if "!TASK:	=!"=="" goto empty
+rem Windows halves a run of backslashes right before the closing quote of an
+rem argument (a backslash would escape the quote). Double them there, so a task
+rem such as  open C:\Windows\Temp\  reaches the client exactly as typed.
+set "BODY=!TASK!"
+set "TAIL="
+:trailing
+if not defined BODY goto send
+if not "!BODY:~-1!"=="\" goto send
+set "BODY=!BODY:~0,-1!"
+set "TAIL=!TAIL!\\"
+goto trailing
+:send
+"!CLIENT!" --text "!BODY!!TAIL!"
 endlocal
 echo.
+goto ask
+
+:empty
+endlocal
 goto ask

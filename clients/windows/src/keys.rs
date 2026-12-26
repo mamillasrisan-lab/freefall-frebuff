@@ -45,8 +45,10 @@ pub fn wheel_units(lines: i64) -> Option<i16> {
 /// Ctrl for `hold control`) is told apart from the other side.
 pub const MODIFIER_VKS: [u16; 8] = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
 
+/// Key names as Windows virtual keys. On Windows the brain reads `delete` as
+/// forward delete; the key that deletes backwards is `backspace`.
 const NAMED: &[(&str, u16)] = &[
-    ("delete", 0x08),
+    ("delete", 0x2E),
     ("backspace", 0x08),
     ("tab", 0x09),
     ("return", 0x0D),
@@ -90,6 +92,7 @@ const EXTENDED: &[&str] = &[
     "up",
     "right",
     "down",
+    "delete",
     "forwarddelete",
     "cmd",
     "win",
@@ -712,6 +715,11 @@ mod tests {
         assert_eq!(virtual_key("a").unwrap(), Vk::Code(0x41));
         assert_eq!(virtual_key("7").unwrap(), Vk::Code(0x37));
         assert_eq!(virtual_key("F12").unwrap(), Vk::Code(0x7B));
+        // Delete is VK_DELETE and Backspace is VK_BACK, as the brain on
+        // Windows reads those names (public issue #63).
+        assert_eq!(virtual_key("delete").unwrap(), Vk::Code(0x2E));
+        assert_eq!(virtual_key("backspace").unwrap(), Vk::Code(0x08));
+        assert!(is_extended("delete") && is_extended("forwarddelete"));
         assert_eq!(virtual_key(";").unwrap(), Vk::NeedsLayout(';'));
         assert!(virtual_key("f13").is_err());
         assert!(virtual_key("hyper").is_err());
@@ -1750,7 +1758,10 @@ mod tests {
             ("page_up", 0x21, EXT),
             ("pgdn", 0x22, EXT),
             ("page_down", 0x22, EXT),
+            ("delete", 0x2E, EXT),
+            ("forwarddelete", 0x2E, EXT),
             ("del", 0x2E, EXT),
+            ("backspace", 0x08, 0),
             ("bksp", 0x08, 0),
             ("ret", 0x0D, 0),
             ("spacebar", 0x20, 0),

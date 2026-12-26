@@ -15,11 +15,10 @@ use freefall_client_core::privacy::TargetBinding;
 use freefall_client_core::protocol::Mode;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, VARIANT_TRUE, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_BOOL};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationValuePattern, TreeScope_Subtree, UIA_IsPasswordPropertyId, UIA_TextPatternId, UIA_ValuePatternId,
+    IUIAutomation, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationValuePattern, TreeScope_Subtree,
+    UIA_IsPasswordPropertyId, UIA_TextPatternId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, IsWindowEnabled,
@@ -27,21 +26,20 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsChild, IsHungAppWindow, IsWindow,
-    IsWindowVisible, PostMessageW, RealGetWindowClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_NULL, WindowFromPoint,
+    EnumChildWindows, GA_ROOT, GUITHREADINFO, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetGUIThreadInfo, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsChild,
+    IsHungAppWindow, IsWindow, IsWindowVisible, PostMessageW, RealGetWindowClassW, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_NULL,
+    WindowFromPoint,
 };
-use windows::core::{BOOL, Interface};
+use windows::core::BOOL;
 
-use super::{monitor, probe};
+use super::{monitor, probe, uia_client};
 use crate::background::{self, Msg};
 use crate::keys::{self, EXTRA_INFO, Record};
 use crate::winlist;
 
 const MAX_ANCESTOR_DEPTH: usize = 40;
-/// UIA connection and transaction timeout for this client's own calls.
-const UIA_TIMEOUT_MS: u32 = 2_000;
 /// How long after a Start-key line the next typing may still see Start come
 /// forward (`TypingWatch::after_start_key`). The brain holds the next key
 /// line at most 1.5 s, and a planner may wait a little longer.
@@ -66,9 +64,30 @@ fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("input: {what}: {e}")
 }
 
-/// The window is the bound instance's (same pid, same start time).
+/// The window is the bound instance's (same pid, same start time), including
+/// a Store app's frame and title bar, which ApplicationFrameHost.exe owns.
+/// A child of another process, even under the target's own window or Store
+/// frame (a WebView2 or browser embed), is not the target's.
 fn owned_by(h: HWND, target: TargetBinding) -> bool {
-    !h.0.is_null() && probe::pid_of(h) == target.pid && probe::start_time(target.pid) == Some(target.start_time)
+    if h.0.is_null() {
+        return false;
+    }
+    let pid = probe::pid_of(h);
+    let owned = if pid == target.pid {
+        true
+    } else {
+        // SAFETY: GetAncestor is a read-only query; a stale handle returns null.
+        let root = unsafe { GetAncestor(h, GA_ROOT) };
+        !root.0.is_null()
+            && winlist::belongs_to_target(
+                pid,
+                root.0 as isize,
+                probe::pid_of(root),
+                probe::owner_of(root),
+                target.pid,
+            )
+    };
+    owned && probe::start_time(target.pid) == Some(target.start_time)
 }
 
 fn class_name(h: HWND) -> String {
@@ -453,22 +472,9 @@ fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
 impl WinInput {
     fn uia(&mut self) -> Option<&IUIAutomation> {
         if self.uia.is_none() {
-            // SAFETY: COM (MTA) is initialized by win::init. Without UIA the
-            // readback is skipped and every password check fails closed.
-            self.uia = unsafe {
-                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
-                    .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
-            }
-            .ok();
-            // A hung target must not hold a line for UIA's default 20 s per
-            // call: a call that times out fails, and failures fail closed.
-            if let Some(Ok(uia2)) = self.uia.as_ref().map(|u| u.cast::<IUIAutomation2>()) {
-                // SAFETY: plain setters on this client's own UIA object.
-                unsafe {
-                    let _ = uia2.SetConnectionTimeout(UIA_TIMEOUT_MS);
-                    let _ = uia2.SetTransactionTimeout(UIA_TIMEOUT_MS);
-                }
-            }
+            // Without UIA the readback is skipped and every password check
+            // fails closed; a call that times out fails too.
+            self.uia = uia_client().ok();
         }
         self.uia.as_ref()
     }

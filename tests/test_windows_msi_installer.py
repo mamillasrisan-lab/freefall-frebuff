@@ -10,6 +10,7 @@ check all of that and remove it (check-msi.ps1). These tests read the files;
 the MSI is built and installed on Windows in CI.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -219,8 +220,18 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     assert 'start "Freefall brain" /min "%HERE%freefall-brain.cmd" --only-named-hosted' in body
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
-    assert '"!CLIENT!" --text "!TASK!"' in body
+    assert '"!CLIENT!" --text "!BODY!!TAIL!"' in body
     assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
+    # Public #1061: a line of only quotes or spaces asks again instead of
+    # sending an empty task, and a run of trailing backslashes is doubled so
+    # Windows' argument parser keeps it before the closing quote.
+    assert "if not defined TASK goto empty" in body
+    assert 'if "!TASK: =!"=="" goto empty' in body
+    assert 'if "!TASK:\t=!"=="" goto empty' in body
+    assert 'if not "!BODY:~-1!"=="\\" goto send' in body
+    assert 'set "BODY=!BODY:~0,-1!"' in body
+    assert 'set "TAIL=!TAIL!\\\\"' in body
+    assert body.index("if not defined TASK goto empty") < body.index(':send\n"!CLIENT!" --text')
 
 
 _FAKE_CLIENT = r"""@echo off
@@ -316,6 +327,53 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     assert code == 0 and connected in out and probes == 3 and started
     code, out, probes, started = run([], default=1)
     assert code == 1 and "within a minute" in out and connected not in out and probes == 61 and started
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs the launcher in cmd.exe")
+def test_the_launcher_asks_again_after_blank_and_quoted_only_lines(tmp_path):
+    """Public #1061: typed quote-only and space-only lines ask again instead
+    of running the client with an empty task (which it refuses with 2)."""
+    here = tmp_path / "Free fall"
+    (here / "bin").mkdir(parents=True)
+    # Stop after the first task; the ask loop never ends with piped input.
+    tail = ':send\n"!CLIENT!" --text "!BODY!!TAIL!"\nendlocal\necho.\ngoto ask\n'
+    assert tail in START
+    script = START.replace(r"bin\freefall-windows.exe", r"bin\freefall-windows.cmd")
+    script = script.replace('"%CLIENT%" --fake', 'call "%CLIENT%" --fake')
+    script = script.replace(tail, ':send\n"!CLIENT!" --text "!BODY!!TAIL!"\nendlocal\nexit /b 0\n', 1)
+    (here / "freefall.cmd").write_text(script, encoding="ascii")
+    # The probe (--fake) says the brain answers; the task call hands the raw
+    # arguments to a real Python process, whose C runtime parses the command
+    # line as the client's does, and ends the run.
+    dumper = here / "bin/dump.py"
+    dumper.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "Path(__file__).with_name('args.json').write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n",
+        encoding="ascii",
+    )
+    client = f'@echo off\nif "%~1"=="--fake" exit /b 0\n"{sys.executable}" "%~dp0dump.py" %*\nexit /b 0\n'
+    (here / "bin/freefall-windows.cmd").write_text(client, encoding="ascii")
+    # Ends in a backslash: Windows halves a run of backslashes before the
+    # closing quote unless the launcher doubles it, so the client would get a
+    # literal quote instead of the backslash.
+    task = "open C:\\Windows\\Temp\\"
+    # set /p reads one line per call from a redirected file, and needs CRLF
+    # there; from a pipe it takes only the first line and drops the rest.
+    lines = ['""', "   ", "\t\t", '"', task]
+    input_file = tmp_path / "input.txt"
+    input_file.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
+    with input_file.open("rb") as stdin:
+        done = subprocess.run(
+            ["cmd.exe", "/d", "/c", "call", str(here / "freefall.cmd")],
+            stdin=stdin,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    assert done.returncode == 0, done.stdout + done.stderr
+    got = json.loads((here / "bin/args.json").read_text(encoding="utf-8"))
+    assert got == ["--text", task], (got, task)
 
 
 def test_ci_and_release_install_check_and_remove_the_msi():
