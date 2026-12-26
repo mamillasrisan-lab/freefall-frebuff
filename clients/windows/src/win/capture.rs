@@ -49,6 +49,10 @@ const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
 /// to arrive in: with fewer, a frame that arrives during a read is dropped.
 const BUFFERS: i32 = 3;
 
+/// Test only: make the next capture restart fail, to test the failed-restart state.
+#[cfg(test)]
+static FAIL_NEXT_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("capture: {what}: {e}")
 }
@@ -171,6 +175,10 @@ impl Stream {
     }
 
     fn start(d3d: &D3d, item: &GraphicsCaptureItem, size: SizeInt32) -> Result<Running, String> {
+        #[cfg(test)]
+        if FAIL_NEXT_START.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err("capture: injected restart failure".into());
+        }
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, BUFFERS, size)
             .map_err(err("frame pool"))?;
         // Windows keeps the frames nobody took and drops every new one once
@@ -559,5 +567,177 @@ impl Capture for WinCapture {
 
     fn password_manager_windows_for(&self, target_pid: Option<u32>) -> Vec<[f64; 4]> {
         probe::password_manager_windows_for(target_pid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use freefall_client_core::privacy::CaptureScope;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, IDC_ARROW, LoadCursorW, MSG, PostMessageW,
+        PostQuitMessage, RegisterClassW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow,
+        TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_POPUP, WS_VISIBLE,
+    };
+    use windows::core::w;
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if msg == WM_DESTROY {
+            // SAFETY: ends the window thread's message loop.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
+        // SAFETY: default handling for everything else.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    /// A visible top-level window of this process with its own message loop:
+    /// a Private-mode target for the capture test. Closed and joined on drop.
+    struct TestWindow {
+        hwnd: HWND,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl TestWindow {
+        fn show(width: i32, height: i32) -> TestWindow {
+            let (tx, rx) = mpsc::channel();
+            let thread = std::thread::spawn(move || {
+                // SAFETY: a plain Win32 window with its own message loop on this thread.
+                unsafe {
+                    let instance = GetModuleHandleW(None).unwrap();
+                    let class = w!("FreefallCaptureTest");
+                    let wc = WNDCLASSW {
+                        lpfnWndProc: Some(wndproc),
+                        hInstance: instance.into(),
+                        lpszClassName: class,
+                        hCursor: LoadCursorW(None, IDC_ARROW).unwrap(),
+                        hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as isize as *mut _),
+                        ..Default::default()
+                    };
+                    let _ = RegisterClassW(&wc);
+                    let hwnd = CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        class,
+                        w!("Freefall capture test"),
+                        WS_POPUP | WS_BORDER | WS_VISIBLE,
+                        120,
+                        120,
+                        width,
+                        height,
+                        None,
+                        None,
+                        Some(instance.into()),
+                        None,
+                    )
+                    .unwrap();
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = tx.send(hwnd.0 as isize);
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+            });
+            let raw = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the test window did not open");
+            TestWindow {
+                hwnd: probe::hwnd(raw),
+                thread: Some(thread),
+            }
+        }
+    }
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            // SAFETY: posts to our own window; its thread then ends its message loop.
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn desktop() -> bool {
+        if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
+            eprintln!("skipped: set FREEFALL_WINDOWS_E2E=1 on a Windows desktop you can give to the test");
+            return false;
+        }
+        true
+    }
+
+    /// A failed restart after the window grew clears the stream: the grab
+    /// fails with an error (never a frame), the old picture is gone, and the
+    /// next grab fails at once instead of returning the old frame or waiting
+    /// for a first frame.
+    #[test]
+    fn a_failed_restart_after_a_growth_leaves_no_old_frame() {
+        if !desktop() {
+            return;
+        }
+        crate::win::init().unwrap();
+        let window = TestWindow::show(440, 200);
+        let pid = std::process::id();
+        let target = TargetBinding {
+            pid,
+            start_time: probe::start_time(pid).expect("our own start time"),
+        };
+        let mut capture = WinCapture::new(Some(target)).unwrap();
+        let scope = CaptureScope::Private {
+            display: 1,
+            binding: target,
+            name: "capture-test".into(),
+        };
+        let bounds = capture.display_bounds(1).unwrap();
+        let plan = |capture: &WinCapture| {
+            freefall_client_core::privacy::plan_capture(&scope, bounds, &capture.windows()).unwrap()
+        };
+        let first = plan(&capture);
+        let frame = capture.grab(1, &first).expect("the first frame");
+        assert!(frame.width > 0 && frame.height > 0);
+
+        // Grow the window: the next frame is larger than the capture's buffers.
+        // SAFETY: resizes our own test window; no input is sent.
+        unsafe {
+            SetWindowPos(
+                window.hwnd,
+                None,
+                0,
+                0,
+                440 + 240,
+                200 + 160,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            .unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(700));
+
+        // Make the capture's restart at the new size fail.
+        FAIL_NEXT_START.store(true, Ordering::SeqCst);
+        let grown = plan(&capture);
+        let err = capture.grab(1, &grown).expect_err("the restart must fail");
+        assert!(err.contains("injected"), "{err}");
+        assert!(!FAIL_NEXT_START.load(Ordering::SeqCst), "the failure is used once");
+
+        // The old picture is gone: the next grab fails at once.
+        let start = Instant::now();
+        let next = plan(&capture);
+        let err = capture.grab(1, &next).expect_err("no frame after the failed restart");
+        let waited = start.elapsed();
+        assert_eq!(err, "capture: Windows.Graphics.Capture sent no frame");
+        assert!(
+            waited < Duration::from_millis(1500),
+            "the grab after the failed restart waited {waited:?}"
+        );
     }
 }

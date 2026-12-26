@@ -179,3 +179,98 @@ impl Drop for Monitor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use freefall_client_core::safety::{Decision, InputArbiter, UserEventKind};
+    use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{GetExitCodeThread, OpenThread, THREAD_QUERY_INFORMATION};
+
+    /// Whether thread `tid` still runs (exit code STILL_ACTIVE); a thread that
+    /// is gone (no thread to open any more) does not.
+    fn thread_active(tid: u32) -> bool {
+        // SAFETY: a query-only handle to another thread, closed before return.
+        unsafe {
+            let Ok(handle) = OpenThread(THREAD_QUERY_INFORMATION, false, tid) else {
+                return false;
+            };
+            let mut code = 0u32;
+            let ok = GetExitCodeThread(handle, &mut code).is_ok();
+            let _ = CloseHandle(handle);
+            ok && code == STILL_ACTIVE.0 as u32
+        }
+    }
+
+    /// The monitor's state (hooks, SINK, LOST, USER_INPUT, CLOCK) is one per
+    /// process, so all of it is checked in this one test: a monitor dropped at
+    /// once never hangs (its message queue exists before start returns); Drop
+    /// takes the hooks off and joins the thread; a failed hook thread returns
+    /// Esc twice once, makes typing stop (u64::MAX) and a new monitor clears
+    /// the lost state.
+    fn desktop() -> bool {
+        if std::env::var("FREEFALL_WINDOWS_E2E").as_deref() != Ok("1") {
+            eprintln!("skipped: set FREEFALL_WINDOWS_E2E=1 on a Windows desktop you can give to the test");
+            return false;
+        }
+        true
+    }
+
+    #[test]
+    fn monitor_threads_end_on_drop_and_a_lost_hook_stops_once() {
+        if !desktop() {
+            return;
+        }
+        // Dropped the moment it is made, many times: the hook thread's message
+        // queue exists before `start` returns, so WM_QUIT is never posted into
+        // the void and Drop never hangs in join.
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                let monitor = Monitor::start().unwrap();
+                drop(monitor);
+            }
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(30))
+            .expect("a monitor dropped at once hung in join");
+
+        let monitor = Monitor::start().unwrap();
+        let tid = monitor.thread;
+        assert!(thread_active(tid), "the hook thread runs");
+        // The hook thread failed (GetMessageW error): typing stops and Esc
+        // twice is reported, once, as the session's stop.
+        LOST.store(true, Ordering::SeqCst);
+        assert_eq!(user_input_count(), u64::MAX);
+        let events = monitor.drain();
+        let escapes = events
+            .iter()
+            .filter(|e| e.kind == UserEventKind::KeyDown { escape: true })
+            .count();
+        assert_eq!(escapes, 2, "Esc twice is reported: {events:?}");
+        let mut arbiter = InputArbiter::new();
+        let decisions: Vec<Decision> = events.into_iter().map(|e| arbiter.observe(e, true)).collect();
+        assert!(decisions.contains(&Decision::KillAll), "{decisions:?}");
+        let again = monitor.drain();
+        assert!(
+            !again.iter().any(|e| e.kind == UserEventKind::KeyDown { escape: true }),
+            "the lost hook is reported once: {again:?}"
+        );
+        assert_ne!(user_input_count(), u64::MAX, "the count is back after the report");
+        // Drop takes the hooks off and joins the hook thread.
+        drop(monitor);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while thread_active(tid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!thread_active(tid), "the hook thread still runs after Drop");
+        // A new monitor clears the lost state.
+        LOST.store(true, Ordering::SeqCst);
+        let fresh = Monitor::start().unwrap();
+        assert_ne!(user_input_count(), u64::MAX, "start clears the lost state");
+        drop(fresh);
+    }
+}

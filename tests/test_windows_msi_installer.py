@@ -331,8 +331,8 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
 
 @pytest.mark.skipif(sys.platform != "win32", reason="runs the launcher in cmd.exe")
 def test_the_launcher_asks_again_after_blank_and_quoted_only_lines(tmp_path):
-    """Public #1061: typed quote-only and space-only lines ask again instead
-    of running the client with an empty task (which it refuses with 2)."""
+    """Public #1061: typed empty, quote-only and space-only lines ask again
+    instead of running the client with an empty task (which it refuses with 2)."""
     here = tmp_path / "Free fall"
     (here / "bin").mkdir(parents=True)
     # Stop after the first task; the ask loop never ends with piped input.
@@ -360,7 +360,7 @@ def test_the_launcher_asks_again_after_blank_and_quoted_only_lines(tmp_path):
     task = "open C:\\Windows\\Temp\\"
     # set /p reads one line per call from a redirected file, and needs CRLF
     # there; from a pipe it takes only the first line and drops the rest.
-    lines = ['""', "   ", "\t\t", '"', task]
+    lines = ["", '""', "   ", "\t\t", '"', task]
     input_file = tmp_path / "input.txt"
     input_file.write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
     with input_file.open("rb") as stdin:
