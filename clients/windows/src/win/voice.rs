@@ -208,7 +208,8 @@ unsafe fn symbol<T: Copy>(lib: HMODULE, name: &[u8], what: &str) -> Result<T, St
     // symbol pointer or null.
     let proc = unsafe { GetProcAddress(lib, PCSTR(name.as_ptr())) }.ok_or_else(|| {
         format!(
-            "voice: {what} has no {}",
+            "voice: {} has no {}",
+            what,
             String::from_utf8_lossy(&name[..name.len() - 1])
         )
     })?;
@@ -655,14 +656,12 @@ fn speech_thread(rx: Receiver<SpeechMsg>, speaking: Arc<AtomicBool>, ready: Send
                 }
                 None => {}
             }
-            if !speaking_now {
-                if let Some(text) = queue.pop_front() {
-                    let text_w = wide(&text);
-                    let flags = (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32;
-                    match voice.Speak(PCWSTR(text_w.as_ptr()), flags, None) {
-                        Ok(()) => speaking_now = true,
-                        Err(e) => eprintln!("voice: speech: {e}"),
-                    }
+            if !speaking_now && let Some(text) = queue.pop_front() {
+                let text_w = wide(&text);
+                let flags = (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32;
+                match voice.Speak(PCWSTR(text_w.as_ptr()), flags, None) {
+                    Ok(()) => speaking_now = true,
+                    Err(e) => eprintln!("voice: speech: {e}"),
                 }
             }
             if speaking_now && !complete.is_invalid() && WaitForSingleObject(complete, 0) == WAIT_OBJECT_0 {

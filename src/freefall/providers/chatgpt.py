@@ -235,7 +235,7 @@ def _windows_token_sids() -> frozenset[str]:
     sids: set[str] = set()
     try:
         import ctypes
-        from ctypes import wintypes
+        import ctypes.wintypes as wintypes
 
         advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -296,7 +296,7 @@ def _windows_owner_sid(path: Path) -> str | None:
     """The SID of the owner of `path`, from the Windows security API, or None."""
     try:
         import ctypes
-        from ctypes import wintypes
+        import ctypes.wintypes as wintypes
 
         advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

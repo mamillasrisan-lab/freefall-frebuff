@@ -10,7 +10,6 @@ import time
 
 import pytest
 from test_chatgpt_provider import (  # noqa: F401  (autouse fixture)
-    STUB,
     _ignore_real_codex_install,
     jpeg_frame,
     make_codex_stub,
