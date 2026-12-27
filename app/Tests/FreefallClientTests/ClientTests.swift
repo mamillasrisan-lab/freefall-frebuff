@@ -681,17 +681,23 @@ import Testing
         for yields in [true, false] {
             let poster = RecordingPoster()
             let ex = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
-            ex.pillWait = 0.05
+            // The pill yields on the third look (about 20 ms). The 30 s cap is
+            // only a guard against a hang: a stalled runner must not let the
+            // wait expire before the pill yields. A pill that stays is refused
+            // once its short wait ends.
+            ex.pillWait = yields ? 30 : 0.05
             var asked = 0
+            var yielded = false
             let app = StackedWindow(x: 100, y: 100, w: 200, h: 100, isTarget: true)
             let pill = StackedWindow(x: 140, y: 140, w: 100, h: 26, isTarget: false, owner: "Freefall")
             ex.windowStack = {
                 asked += 1
+                if asked == 1 { yielded = OwnWindows.pillYields }  // told to yield before the first look
                 return yields && asked > 2 ? [app] : [pill, app]
             }
             let out = ex.execute(.click(x: 150, y: 150, button: .left, count: 1), mapping: m)
             #expect(out.ok == yields && poster.log.isEmpty == !yields)
-            #expect(OwnWindows.pillYields)
+            #expect(yielded)
         }
     }
 

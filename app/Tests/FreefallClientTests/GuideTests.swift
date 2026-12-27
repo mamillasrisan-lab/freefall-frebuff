@@ -275,13 +275,26 @@ final class FakeSink: PCMSink {
         let sink = FakeSink()
         let reqs = Box<[URLRequest]>([])
         let chunk = Data(repeating: 1, count: 4_800)
-        let tts = OpenAISpeech(key: "sk-test-123", voice: "nova", rate: 0.5, sink: sink,
-                               fetch: Self.slowFetch([chunk, chunk, chunk, Data([1, 2, 3])], requests: reqs))
+        // The test feeds the stream one piece at a time: no fixed gap or short
+        // timeout can race a stalled runner, and the first chunk is checked
+        // before the rest of the stream is sent.
+        let gate = Box<AsyncThrowingStream<Data, Error>.Continuation?>(nil)
+        let stream = AsyncThrowingStream<Data, Error> { gate.value = $0 }
+        let tts = OpenAISpeech(key: "sk-test-123", voice: "nova", rate: 0.5, sink: sink, fetch: { req in
+            reqs.value.append(req)
+            return stream
+        })
         tts.speak("Search is at the top.")
-        await waitUntil { !sink.chunks.isEmpty }
+        let pieces = try #require(gate.value)
+        pieces.yield(chunk)
+        await waitUntil({ sink.chunks.count == 1 }, timeout: Self.lineEndTimeout)
         // Playing before the stream is done: only the first chunk so far.
-        #expect(sink.chunks.count < 4)
-        await waitUntil { sink.chunks.count == 4 }
+        #expect(sink.chunks.map(\.count) == [4_800])
+        pieces.yield(chunk)
+        pieces.yield(chunk)
+        pieces.yield(Data([1, 2, 3]))
+        pieces.finish()
+        await waitUntil({ sink.chunks.count == 4 }, timeout: Self.lineEndTimeout)
         #expect(sink.chunks.map(\.count) == [4_800, 4_800, 4_800, 2])  // the odd tail byte is dropped
         let req = try #require(reqs.value.first)
         #expect(req.url == OpenAISpeech.endpoint && req.httpMethod == "POST")
