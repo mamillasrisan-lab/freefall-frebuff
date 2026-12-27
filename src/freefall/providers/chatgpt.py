@@ -547,8 +547,12 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
     `#!/usr/bin/env node`), the usual install folders, the system ones and, on
     Windows, Node.js (for npm's `codex.cmd`)."""
     env = os.environ if env is None else env
-    keep = _ENV_KEEP if sys.platform != "win32" else _ENV_KEEP | _WINDOWS_ENV_KEEP
-    out = {k: v for k, v in env.items() if k in keep or k.startswith("LC_")}
+    if sys.platform == "win32":
+        # Windows spells some names in mixed case (SystemRoot, ComSpec).
+        keep = {k.upper() for k in _ENV_KEEP | _WINDOWS_ENV_KEEP}
+        out = {k: v for k, v in env.items() if k.upper() in keep or k.startswith("LC_")}
+    else:
+        out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
     # Folders the CLI lives in pass the trust check. System folders (and
     # Node.js on Windows) are fixed OS locations, like /usr/bin on macOS;
     # Windows' profile rule cannot hold for them, so they are kept as they are.

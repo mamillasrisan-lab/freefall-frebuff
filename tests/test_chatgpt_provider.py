@@ -341,8 +341,15 @@ def test_login_status_runs_only_the_cli(codex):
     assert chatgpt.login_status(codex.exe) == "chatgpt"
     assert [e["argv"] for e in codex.entries()] == [["login", "status"]]
     env = set(codex.entries()[0]["env"]) - {"CODEX_STUB_LOG", "CODEX_STUB_MODE"}
-    keep = chatgpt._ENV_KEEP | chatgpt._WINDOWS_ENV_KEEP | {"PATH"} | {k for k in env if k.startswith("LC_")}
-    assert env <= keep
+    allowed = chatgpt._ENV_KEEP | {"PATH"}
+    if sys.platform == "win32":
+        # cmd.exe adds hidden per-drive names (=C:, =D:); Windows keeps mixed-case names.
+        allowed = {k.upper() for k in chatgpt._ENV_KEEP | chatgpt._WINDOWS_ENV_KEEP | {"PATH"}}
+        env = {k for k in env if not k.startswith("=")}
+        extra = {k for k in env if k.upper() not in allowed and not k.startswith("LC_")}
+    else:
+        extra = {k for k in env if k not in allowed and not k.startswith("LC_")}
+    assert not extra
 
 
 def test_doctor_reports_presence_and_sign_in_without_tokens(codex):

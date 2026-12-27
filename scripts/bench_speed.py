@@ -1023,8 +1023,11 @@ async def _run_all(args) -> dict:
     }
     codex_settings = None
     if args.planner == "codex-stub":
-        exe, codex_settings = make_codex_stub(scratch / "codex-stub")
-        overrides.update(provider="chatgpt:", codex_bin=str(exe), data_dir=str(scratch / "codex-stub" / "data"))
+        # Inside the bench profile (isolate() sets HOME/USERPROFILE to scratch/h):
+        # Windows trusts a Codex CLI only inside the user's profile.
+        stub_dir = scratch / "h" / "codex-stub"
+        exe, codex_settings = make_codex_stub(stub_dir)
+        overrides.update(provider="chatgpt:", codex_bin=str(exe), data_dir=str(stub_dir / "data"))
     cfg = load_config(str(empty_config), overrides)  # only this empty file: no user or project config
     cfg.log_sessions = True
     hub = Hub(cfg)
