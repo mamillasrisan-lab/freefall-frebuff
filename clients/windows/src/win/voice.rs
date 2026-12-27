@@ -207,11 +207,11 @@ unsafe fn symbol<T: Copy>(lib: HMODULE, name: &[u8], what: &str) -> Result<T, St
     // SAFETY: GetProcAddress reads the NUL-terminated name and returns the
     // symbol pointer or null.
     let proc = unsafe { GetProcAddress(lib, PCSTR(name.as_ptr())) }.ok_or_else(|| {
-        format!(
-            "voice: {} has no {}",
-            what,
-            String::from_utf8_lossy(&name[..name.len() - 1])
-        )
+        let mut message = String::from("voice: ");
+        message.push_str(what);
+        message.push_str(" has no ");
+        message.push_str(&String::from_utf8_lossy(&name[..name.len() - 1]));
+        message
     })?;
     if std::mem::size_of::<T>() != std::mem::size_of::<usize>() {
         return Err("voice: bad Vosk symbol type".into());
