@@ -79,15 +79,9 @@ jobs:
       # Tests that cannot pass on Windows yet are skipped one by one in tests/conftest.py.
       - name: Tests (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev]"
-          python -m pytest -p no:cacheprovider --tb=short 2>&1 | Tee-Object -FilePath pytest-win.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Get-Content pytest-win.log | Select-String -Pattern '^(FAILED|ERROR) ' | Select-Object -First 15 | ForEach-Object { Write-Host "::error::$($_.Line)" }
-          }
-          exit $code
+          python -m pytest -p no:cacheprovider
 
   rust:
     name: rust-${{ matrix.name }}
