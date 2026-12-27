@@ -3,7 +3,9 @@
   Build the Freefall MSI for Windows x64: the client and the bundled brain.
 
 .DESCRIPTION
-  1. cargo build --locked --release of freefall-windows.
+  1. cargo build --locked --release of freefall-windows, and the Vosk
+     speech DLLs for offline voice mode from the pinned official wheel
+     (checked by SHA-256) into bin\.
   2. The python.org Windows embeddable Python (pinned version and SHA-256
      below). Its python.exe, DLLs and .pyd files are signed by the Python
      Software Foundation, so Windows Smart App Control (signed or reputable
@@ -67,6 +69,29 @@ try {
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\freefall-windows.exe")
 if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above)" }
+# Offline voice mode's speech-to-text library: the DLLs from the official
+# vosk wheel (Apache-2.0), pinned by URL and SHA-256. libvosk.dll is loaded at
+# run time from bin\ next to the client (it is not an import of the exe), with
+# its three GCC runtime DLLs beside it. A .whl is a zip file.
+$VoskWheelUrl = "https://files.pythonhosted.org/packages/c0/4c/deb0861f7da9696f8a255f1731bb73e9412cca29c4b3888a3fcb2a930a59/vosk-0.3.45-py3-none-win_amd64.whl"
+$VoskWheelSha256 = "6994ddc68556c7e5730c3b6f6bad13320e3519b13ce3ed2aa25a86724e7c10ac"
+$VoskWheel = Join-Path $Out "vosk-0.3.45-py3-none-win_amd64.whl"
+Invoke-WebRequest -Uri $VoskWheelUrl -OutFile $VoskWheel -UseBasicParsing
+$Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $VoskWheel).Hash
+if ($Actual -ne $VoskWheelSha256.ToUpperInvariant()) { throw "Vosk wheel SHA-256 is $Actual, expected $VoskWheelSha256" }
+$VoskZip = Join-Path $Out "vosk-wheel.zip"
+$VoskUnpack = Join-Path $Out "vosk-wheel"
+Copy-Item -LiteralPath $VoskWheel -Destination $VoskZip -Force
+if (Test-Path -LiteralPath $VoskUnpack) { Remove-Item -LiteralPath $VoskUnpack -Recurse -Force }
+Expand-Archive -LiteralPath $VoskZip -DestinationPath $VoskUnpack
+foreach ($Dll in @("libvosk.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll")) {
+  $Source = Join-Path $VoskUnpack "vosk\$Dll"
+  if (-not (Test-Path -LiteralPath $Source)) { throw "the Vosk wheel has no vosk\$Dll" }
+  Copy-Item -LiteralPath $Source -Destination (Join-Path $Stage "bin\$Dll")
+}
+Remove-Item -LiteralPath $VoskZip -Force
+Remove-Item -LiteralPath $VoskUnpack -Recurse -Force
+Write-Host "Vosk speech DLLs in bin\ (vosk 0.3.45)"
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"

@@ -11,8 +11,8 @@ clean Windows does not have.
 
 `tables` reads the MSI's own database, so it sees what the package ships, not
 what the sources say. It fails unless the package has:
-  - the launchers, the client, the brain's python.exe and LICENSE.txt, at
-    their paths under the install folder;
+  - the launchers, the client, the Vosk speech DLLs for offline voice mode,
+    the brain's python.exe and LICENSE.txt, at their paths under the install folder;
   - the Start menu entry "Freefall" running freefall.cmd;
   - bin\\ added to PATH;
   - the setup pages (license, progress, a last page naming the folder);
@@ -41,6 +41,11 @@ REQUIRED_FILES = (
     "freefall-brain.cmd",
     "bin\\freefall-brain.cmd",
     "bin\\freefall-windows.exe",
+    # Offline voice mode (vosk): libvosk.dll is loaded at run time, with its GCC runtime DLLs.
+    "bin\\libvosk.dll",
+    "bin\\libgcc_s_seh-1.dll",
+    "bin\\libstdc++-6.dll",
+    "bin\\libwinpthread-1.dll",
     "brain\\python\\python.exe",
     "LICENSE.txt",
 )

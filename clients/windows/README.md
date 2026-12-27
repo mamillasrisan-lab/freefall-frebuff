@@ -7,6 +7,7 @@ WebSocket like the macOS app does.
 ```
 freefall-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
                  [--mode dry-run|background|guide] [--private APP] [--seconds N]
+                 [--voice]
 freefall-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
 
@@ -26,6 +27,16 @@ matches, the error lists the visible windows it considered (title, executable
 file name, and why each did not count); titles can name your files, so edit
 them before sharing that list.
 Esc twice stops everything.
+
+`--voice` adds a free, offline live voice mode (Windows only): the default
+microphone records with cpal, speech stops on silence, Vosk transcribes it on
+this computer with no network service or API key, the text goes through the
+same brain connection and safety rules, and Windows SAPI speaks the answer.
+`Ctrl+Alt+Space` pauses or resumes listening, and a small on-screen indicator
+shows Listening or Speaking. `--voice` cannot be combined with `--text`.
+`--fake --voice` runs the same loop with a fake microphone, transcriber,
+speaker and indicator (nothing recorded or played), for tests. See
+[Offline voice mode](#offline-voice-mode).
 
 Command results and replies go to stdout. The exit status is 0 when the task
 is done, when you stopped it with Esc twice, or when there was no `--text`
@@ -57,6 +68,7 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`) |
 | Held keys and buttons | what the agent holds (`hold control`, `hold mouse`) is tracked and let go of on Esc twice, takeover, `release all`, a `SendInput` that Windows cuts short (including a character left half typed) and exit; `computer.input.nack` lists what was released | core `plan::Held`, `Input::release_all`; `keys.rs` |
 | Esc twice, takeover | `WH_KEYBOARD_LL` and `WH_MOUSE_LL` on their own thread, never swallowing input; the session polls them between brain messages and before every command; if the hook loop fails (`GetMessageW` returns -1) the session stops as if Esc was pressed twice | `hooks.rs`, core `safety.rs`, `session.rs` (`poll_user`) |
+| Voice mode (`--voice`) | cpal default microphone to 16 kHz mono; Vosk (`libvosk.dll` loaded at run time) speech-to-text; Windows SAPI `ISpVoice` speech; `Ctrl+Alt+Space` in the same keyboard hook; small top-most, no-activate indicator window, kept out of capture (`WDA_EXCLUDEFROMCAPTURE`) | `voice.rs` (silence end, resampler, model SHA-256/safe unzip, voice loop, fakes), `hooks.rs` (`VoiceHotkey`), `win/voice.rs`, `win/indicator.rs` |
 
 Esc twice stops the session in every mode. Takeover (user input interrupting
 the agent) applies while commands run or the agent holds a key or button,
@@ -86,6 +98,86 @@ showing the largest part of the app's topmost visible window. It stays on
 that monitor for the session. If you move the app to another monitor, start
 a new session there.
 
+## Offline voice mode
+
+`freefall-windows --voice` (without `--fake`) runs a live voice loop until
+Esc twice or the brain closes the session:
+
+1. The default input device is recorded with [cpal](https://github.com/RustAudio/cpal)
+   (pinned `0.18.2`, Apache-2.0) and mixed to 16 kHz mono. The microphone is
+   only open while listening: it stops as soon as an utterance ends, while
+   the brain works, and while an answer is spoken, so the client never hears
+   its own reply.
+2. `EndpointDetector` in `voice.rs` ends an utterance after 800 ms of
+   silence below RMS 0.02 (20 ms frames), keeps 200 ms of audio before the
+   speech starts, ignores bursts shorter than 200 ms, and cuts at 12 s.
+3. Vosk ([vosk](https://alphacephei.com/vosk/), Apache-2.0, offline on the
+   CPU) transcribes the utterance. `libvosk.dll` is loaded at run time (not
+   an import of the exe) from `FREEFALL_VOSK_DLL` when set, else from
+   `libvosk.dll` next to `freefall-windows.exe` (`bin\` in the MSI), else
+   from PATH. Its three GCC runtime DLLs (`libgcc_s_seh-1.dll`,
+   `libstdc++-6.dll`, `libwinpthread-1.dll`) sit beside it.
+4. The transcript goes to the brain through the same session as a typed
+   request: a fresh frame is captured first, dry-run stays the default, the
+   same mode rules, confirmations (denied by this headless client) and
+   password rules apply, and frames are refreshed every second while the
+   task runs. `--seconds` is the limit for each spoken request.
+5. Each `say` line from the brain is spoken with the built-in Windows SAPI
+   voice (`ISpVoice`, no key, no network), queued in order and stopped at
+   once when voice is paused or the run ends.
+6. `Ctrl+Alt+Space` (seen by the same low-level keyboard hook) pauses and
+   resumes listening; while paused the microphone is off, speech is muted
+   and no utterance is sent. Esc twice still stops everything.
+7. A small indicator in the bottom-right of the primary screen shows
+   `Listening...` or `Speaking...` and is hidden otherwise. It is a
+   top-most, no-activate tool window on its own thread, never takes focus,
+   and asks Windows to keep it out of screen capture
+   (`WDA_EXCLUDEFROMCAPTURE`, best effort) so it never appears in a frame
+   sent to the brain.
+
+### Vosk model
+
+The first real `--voice` run downloads the small English model
+`vosk-model-small-en-us-0.15` once (announced first):
+
+- URL: `https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip`
+- size: `41205931` bytes, checked before use;
+- SHA-256: `30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498`,
+  checked before use;
+- cached in `%LOCALAPPDATA%\Freefall\models\vosk-model-small-en-us-0.15`
+  (the zip is deleted after a safe unpack; entries outside the model folder
+  and paths that climb out are refused);
+- a wrong size or hash, a failed download or a bad archive removes the
+  partial files and stops the run with the reason.
+
+A model folder prepared ahead of time (for an offline machine) can be named
+with `FREEFALL_VOSK_MODEL`; it must contain `conf/model.conf`, `conf/mfcc.conf`,
+`am/final.mdl`, `graph/HCLr.fst` and `graph/Gr.fst`, and no download is then
+attempted. The MSI ships the Vosk DLLs but not the model; copy a model folder
+and set `FREEFALL_VOSK_MODEL` where there is no network on first use.
+
+### Fake voice parts and tests
+
+`--fake --voice` uses the real brain connection and, on Windows, the real
+keyboard hook, with fake audio parts: `FakeMic` plays one tone burst per line
+of `FREEFALL_VOICE_SCRIPT` (a file, one utterance per line; default
+`hello Freefall`), `FakeAsr` returns those lines as transcripts,
+`FakeSpeaker` records what it is asked to say, and `FakeIndicator` records the
+states (the run also prints `voice: ...` lines for heard text, spoken text,
+indicator states and the shortcut). Nothing is recorded or played, and no
+consent gate is shown. On other OSes a timer presses Esc twice after the
+script has had time to run; on Windows Esc twice and Ctrl+Alt+Space are real
+key presses through `SendInput` in the end-to-end test.
+
+The unit tests in `voice.rs` and `hooks.rs` run on any OS (silence end,
+pre-roll, long-speech cut, resampler, SHA-256 and safe unzip, model ready
+checks, the voice loop against a scripted brain in memory with dry-run and
+confirmation rules, hotkey pause/resume). `tests/e2e_windows.rs` adds
+`voice_mode_with_fake_parts_speaks_replies_and_obeys_the_shortcut`: the real
+binary with `--fake --voice`, the real fake brain, the fake microphone,
+transcriber and speaker, the real keyboard hook, the indicator states, the
+Ctrl+Alt+Space pause and resume, and Esc twice exiting 0.
+
 ## Tests
 
 ```
@@ -102,7 +194,10 @@ fixture in Private mode, types into the field and presses the button through
 UI Automation, and checks that the fixture saw the press, the secret never
 appeared in any tree, every read and frame was the fixture's, a full-screen
 frame is a JPEG of the primary display, and the hooks turn the user's Esc
-twice into a stop while ignoring the agent's own tagged Esc.
+twice into a stop while ignoring the agent's own tagged Esc. It also runs
+the offline voice mode with the fake microphone, transcriber and speaker
+(`--fake --voice`), checking heard and spoken lines, the listening/speaking
+indicator, Ctrl+Alt+Space pause and resume, and Esc twice.
 
 ## Windows CI coverage
 
@@ -117,7 +212,9 @@ particular apps, Windows versions and display configurations.
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Freefall-<version>-x64.msi` (WiX 5, pinned):
-the release client in `bin\` (added to PATH), the python.org Windows
+the release client in `bin\` (added to PATH) with the Vosk speech DLLs
+(`libvosk.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`)
+from the pinned official vosk 0.3.45 wheel (SHA-256 checked), the python.org Windows
 embeddable Python in `brain\python\` (version and SHA-256 pinned in the
 script), the brain and its dependencies next to it, `freefall-brain.cmd`
 to start it on loopback, and `freefall.cmd`, the Start menu entry. Only

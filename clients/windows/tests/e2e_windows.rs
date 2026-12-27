@@ -1180,3 +1180,188 @@ fn the_client_starts_the_bundled_brain_next_to_it_and_stops_it_on_exit() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// Offline voice mode with the fake parts (`--fake --voice`), the real brain,
+/// and the real keyboard hook: the fake microphone's tones become the scripted
+/// utterances, each transcript goes to the brain, its reply is spoken by the
+/// fake speaker, the indicator shows listening and speaking, Ctrl+Alt+Space
+/// pauses and resumes listening, and Esc twice stops the run with exit 0.
+#[test]
+fn voice_mode_with_fake_parts_speaks_replies_and_obeys_the_shortcut() {
+    if !enabled() {
+        return;
+    }
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+        VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_SPACE,
+    };
+
+    /// Wait until the client's stdout satisfies `done`, collecting every line.
+    fn wait_for(
+        rx: &Receiver<String>,
+        seen: &mut Vec<String>,
+        proc: &mut Proc,
+        what: &str,
+        done: impl Fn(&[String]) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            if done(seen) {
+                return;
+            }
+            if Instant::now() >= deadline {
+                panic!("timed out waiting for {what}; saw:\n{seen:#?}");
+            }
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(line) => {
+                    eprintln!("voice e2e: {line}");
+                    seen.push(line);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if let Ok(Some(status)) = proc.0.try_wait() {
+                        // Drain what is left so the failure message is complete.
+                        while let Ok(line) = rx.try_recv() {
+                            seen.push(line);
+                        }
+                        panic!("client exited ({status}) before {what}; saw:\n{seen:#?}");
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if done(seen) {
+                        return;
+                    }
+                    panic!("client closed stdout before {what}; saw:\n{seen:#?}");
+                }
+            }
+        }
+    }
+
+    fn send_keys(keys: &[VIRTUAL_KEY]) {
+        let record = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let mut records: Vec<INPUT> = keys.iter().map(|&vk| record(vk, false)).collect();
+        records.extend(keys.iter().rev().map(|&vk| record(vk, true)));
+        // SAFETY: initialized keyboard records; the low-level hooks see them as user input.
+        let sent = unsafe { SendInput(&records, size_of::<INPUT>() as i32) };
+        assert_eq!(sent as usize, records.len(), "SendInput was cut short");
+    }
+    let pause_chord = [VK_LCONTROL, VK_LMENU, VK_SPACE];
+    let count = |seen: &[String], needle: &str| seen.iter().filter(|l| l.contains(needle)).count();
+
+    let dir = repo().join(".scratch");
+    std::fs::create_dir_all(&dir).unwrap();
+    let brain_script = dir.join("windows-e2e-voice-brain.txt");
+    std::fs::write(&brain_script, "say \"voice answer one\"\ndone \"heard you\"\n").unwrap();
+    let (_brain, url) = brain(&brain_script);
+    let voice_script = dir.join("windows-e2e-voice.txt");
+    std::fs::write(&voice_script, "hello voice\nsecond question\n").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
+        .args(["--fake", "--voice", "--seconds", "20", "--brain", &url])
+        .env("FREEFALL_VOICE_SCRIPT", &voice_script)
+        .env_remove("FREEFALL_VOSK_MODEL")
+        .env_remove("FREEFALL_VOSK_DLL")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start freefall-windows --fake --voice");
+    let rx = lines(&mut child);
+    let mut proc = Proc(child);
+    let mut seen: Vec<String> = Vec::new();
+
+    // The fake microphone starts listening and sends the first transcript.
+    wait_for(&rx, &mut seen, &mut proc, "the first listening indicator", |s| {
+        s.iter().any(|l| l == "voice: indicator listening")
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the first transcript", |s| {
+        s.iter().any(|l| l == "voice: heard \"hello voice\"")
+    });
+    // The brain's say line is spoken and the indicator says speaking.
+    wait_for(&rx, &mut seen, &mut proc, "the first spoken reply", |s| {
+        s.iter().any(|l| l == "voice: speaking \"voice answer one\"")
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the speaking indicator", |s| {
+        s.iter().any(|l| l == "voice: indicator speaking")
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the first task done", |s| {
+        s.iter().any(|l| l == "voice: task done")
+    });
+
+    // Ctrl+Alt+Space pauses: the indicator hides and no second utterance is heard.
+    send_keys(&pause_chord);
+    wait_for(&rx, &mut seen, &mut proc, "voice off after the shortcut", |s| {
+        s.iter().any(|l| l.contains("voice: voice off"))
+    });
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_millis(700) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => {
+                eprintln!("voice e2e (paused): {line}");
+                seen.push(line);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    assert_eq!(
+        count(&seen, "second question"),
+        0,
+        "voice was paused but heard the second utterance:\n{seen:#?}"
+    );
+
+    // Ctrl+Alt+Space resumes: the second utterance is heard and answered.
+    send_keys(&pause_chord);
+    wait_for(&rx, &mut seen, &mut proc, "voice on after the shortcut", |s| {
+        s.iter().any(|l| l.contains("voice: voice on"))
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the second transcript", |s| {
+        s.iter().any(|l| l == "voice: heard \"second question\"")
+    });
+    wait_for(&rx, &mut seen, &mut proc, "two finished tasks", |s| {
+        count(s, "voice: task done") >= 2
+    });
+    wait_for(&rx, &mut seen, &mut proc, "two spoken replies", |s| {
+        count(s, "voice: speaking \"voice answer one\"") >= 2
+    });
+
+    // Esc twice stops everything, like the text runner.
+    for _ in 0..2 {
+        send_keys(&[VK_ESCAPE]);
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    wait_for(&rx, &mut seen, &mut proc, "the stop line", |s| {
+        s.iter().any(|l| l == "stopped: Esc pressed twice")
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = proc.0.try_wait().expect("wait for the client") {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the voice client did not exit after Esc twice; saw:\n{seen:#?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(0), "voice client exit; saw:\n{seen:#?}");
+    assert!(
+        seen.iter().any(|l| l == "voice: indicator speaking"),
+        "indicator showed speaking"
+    );
+    assert!(
+        seen.iter()
+            .any(|l| l == "voice: fake microphone, transcriber and speaker; nothing is recorded or played"),
+        "the fake voice parts are named"
+    );
+}
