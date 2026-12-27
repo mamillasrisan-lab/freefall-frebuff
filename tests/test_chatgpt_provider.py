@@ -136,7 +136,7 @@ def test_doctor_without_any_ownership_checks(tmp_path, monkeypatch):
     an explicit path cannot establish trust, and the doctor says so."""
     exe = make_exe(tmp_path / "bin/codex")
     monkeypatch.delattr(os, "getuid", raising=False)
-    monkeypatch.setattr(chatgpt.sys, "platform", "linux")  # not Windows either
+    monkeypatch.setattr(chatgpt, "sys", SimpleNamespace(platform="linux"))  # not Windows either
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("PATH", str(exe.parent))
     monkeypatch.delenv("FREEFALL_CODEX_BIN", raising=False)
@@ -240,7 +240,12 @@ def test_windows_owner_check_passes_own_file_and_refuses_another_users(tmp_path,
     assert chatgpt._safe_owner(exe)
     assert chatgpt.trusted_executable(exe) == str(exe)
     assert chatgpt.find_codex(SimpleNamespace(codex_bin=str(exe)), env={}, home=tmp_path) == str(exe)
-    # A file owned by another user fails.
+    # A real file owned by another account (Windows' own cmd.exe: TrustedInstaller)
+    # fails, and so does a file in the profile whose owner is another user.
+    system_cmd = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+    system_owner = chatgpt._windows_owner_sid(system_cmd)
+    assert system_owner and system_owner.upper() not in chatgpt._windows_token_sids()
+    assert not chatgpt._safe_owner(system_cmd)
     monkeypatch.setattr(chatgpt, "_windows_owner_sid", lambda path: "S-1-5-21-0-0-0-9999")
     assert not chatgpt._safe_owner(exe)
     assert chatgpt.trusted_executable(exe) is None
@@ -325,7 +330,8 @@ def test_login_status_runs_only_the_cli(codex):
     assert chatgpt.login_status(codex.exe) == "chatgpt"
     assert [e["argv"] for e in codex.entries()] == [["login", "status"]]
     env = set(codex.entries()[0]["env"]) - {"CODEX_STUB_LOG", "CODEX_STUB_MODE"}
-    assert env <= chatgpt._ENV_KEEP | {"PATH"} | {k for k in env if k.startswith("LC_")}
+    keep = chatgpt._ENV_KEEP | chatgpt._WINDOWS_ENV_KEEP | {"PATH"} | {k for k in env if k.startswith("LC_")}
+    assert env <= keep
 
 
 def test_doctor_reports_presence_and_sign_in_without_tokens(codex):
@@ -380,7 +386,8 @@ def test_launch_argv_turns_off_tools_and_mcp_servers(codex):
         "image_generation",
     } == disabled  # only names this Codex knows: unknown ones make it refuse to start
     assert "fast_mode" not in disabled
-    assert 'web_search="disabled"' in argv
+    expected = "web_search='disabled'" if chatgpt._is_batch(codex.exe) else 'web_search="disabled"'
+    assert expected in argv
     assert "mcp_servers.demo-server.enabled=false" in argv
     assert "mcp_servers.already-off.enabled=false" in argv  # off in the config is not proof: override it too
     assert chatgpt.disabled_mcp_servers(argv) == {"demo-server", "already-off"}

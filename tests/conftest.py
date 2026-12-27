@@ -26,7 +26,7 @@ if sys.platform == "win32":
 
 ISSUE = "issue #63"
 
-POSIX_MODES = "checks POSIX file modes (0700 folders, 0600 files); Windows uses ACLs"
+POSIX_MODES = "checks POSIX file modes (0700 folders, 0600 files); Windows has no POSIX mode bits"
 TMP_PATH = "hard-codes /tmp, which Windows does not have"
 
 WINDOWS_KNOWN_FAILURES: dict[str, str] = {

@@ -47,6 +47,7 @@ import sys
 from collections import deque
 from glob import glob
 from pathlib import Path
+from functools import lru_cache
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
@@ -226,6 +227,7 @@ def _candidate_dirs(home: Path) -> list[str]:
     return dirs
 
 
+@lru_cache(maxsize=1)
 def _windows_token_sids() -> frozenset[str]:
     r"""The SIDs this user's new files are owned by: the user's own SID and the
     token's default owner SID (BUILTIN\Administrators when an administrator
@@ -285,7 +287,7 @@ def _windows_token_sids() -> frozenset[str]:
                     sids.add(sid.upper())
         finally:
             kernel32.CloseHandle(token)
-    except (OSError, AttributeError, ValueError):
+    except Exception:  # fail closed: any ctypes or Windows error means "untrusted"
         return frozenset()
     return frozenset(sids)
 
@@ -334,7 +336,7 @@ def _windows_owner_sid(path: Path) -> str | None:
                 kernel32.LocalFree(text)
         finally:
             kernel32.LocalFree(sd)
-    except (OSError, AttributeError, ValueError):
+    except Exception:  # fail closed: any ctypes or Windows error means "untrusted"
         return None
 
 
@@ -472,7 +474,10 @@ _ENV_KEEP = {
     "no_proxy",
     "all_proxy",
     "__CF_USER_TEXT_ENCODING",
-    # Windows
+}
+
+# Windows only: profile folders, SystemRoot and the other names a CLI reads.
+_WINDOWS_ENV_KEEP = {
     "USERPROFILE",
     "APPDATA",
     "LOCALAPPDATA",
@@ -542,7 +547,8 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
     `#!/usr/bin/env node`), the usual install folders, the system ones and, on
     Windows, Node.js (for npm's `codex.cmd`)."""
     env = os.environ if env is None else env
-    out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    keep = _ENV_KEEP if sys.platform != "win32" else _ENV_KEEP | _WINDOWS_ENV_KEEP
+    out = {k: v for k, v in env.items() if k in keep or k.startswith("LC_")}
     # Folders the CLI lives in pass the trust check. System folders (and
     # Node.js on Windows) are fixed OS locations, like /usr/bin on macOS;
     # Windows' profile rule cannot hold for them, so they are kept as they are.
