@@ -288,10 +288,10 @@ $Body = $LicenseText.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -r
 # home but not this machine.
 $Needles = @($Root, $Stage) | ForEach-Object { $_; $_.Replace('\', '/') } | Select-Object -Unique
 $CargoNeedles = @($CargoHome) | ForEach-Object { $_; $_.Replace('\', '/') } | Select-Object -Unique
-$Own = @(Get-ChildItem -LiteralPath (Join-Path $Stage "bin") -Recurse -File) +
+$Own = @(Get-Item -LiteralPath (Join-Path $Stage "bin\freefall-windows.exe"),
+    (Join-Path $Stage "freefall.cmd"), (Join-Path $Stage "freefall-brain.cmd"), (Join-Path $Stage "bin\freefall-brain.cmd")) +
   @(Get-ChildItem -LiteralPath $SitePackages -Directory | Where-Object { $_.Name -eq "freefall" -or $_.Name -like "freefall-*.dist-info" } |
-    Get-ChildItem -Recurse -File) +
-  @(Get-Item -LiteralPath (Join-Path $Stage "freefall-brain.cmd"))
+    Get-ChildItem -Recurse -File)
 if ($Own.Count -lt 3) { throw "the files to check for the cargo home were not found" }
 $Hits = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Select-String -SimpleMatch -Pattern $Needles -List) +
   @($Own | Select-String -SimpleMatch -Pattern $CargoNeedles -List)

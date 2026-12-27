@@ -137,7 +137,8 @@ Esc twice or the brain closes the session:
 
 ### Vosk model
 
-The first real `--voice` run downloads the small English model
+After you accept the consent question (which names the download), the first
+real `--voice` run downloads the small English model
 `vosk-model-small-en-us-0.15` once (announced first):
 
 - URL: `https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip`
@@ -148,7 +149,9 @@ The first real `--voice` run downloads the small English model
   (the zip is deleted after a safe unpack; entries outside the model folder
   and paths that climb out are refused);
 - a wrong size or hash, a failed download or a bad archive removes the
-  partial files and stops the run with the reason.
+  partial files and stops the run with the reason;
+- the brain socket is read while the download runs, so the brain's keepalive
+  pings are answered and the session stays open on a slow connection.
 
 A model folder prepared ahead of time (for an offline machine) can be named
 with `FREEFALL_VOSK_MODEL`; it must contain `conf/model.conf`, `conf/mfcc.conf`,

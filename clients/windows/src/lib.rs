@@ -79,7 +79,9 @@ pub fn voice_disclosure(a: &Args) -> String {
     format!(
         "{} Freefall also listens to your microphone while voice mode is on and sends each utterance \
          to the brain when you stop speaking. Speech-to-text (Vosk) and speech (Windows SAPI) stay on \
-         this computer and need no API key. Press Ctrl+Alt+Space to pause or resume listening.",
+         this computer and need no API key. If the small English Vosk model is not cached yet, the \
+         first voice run downloads it (about 41 MB) from alphacephei.com after a size and SHA-256 \
+         check. Press Ctrl+Alt+Space to pause or resume listening.",
         disclosure(a)
     )
 }
@@ -469,15 +471,19 @@ fn real_voice(a: &Args, owner_token: Option<String>, mut print: impl FnMut(Strin
     if let Some(env) = created.missing_key_env.as_deref() {
         print(missing_key_fix(env, c.cfg.platform.as_deref()));
     }
-    // The model may download on first use (announced before it starts) and
-    // loading Vosk takes a moment: do it before the consent question, so the
-    // brain socket is not left unread while it happens. Nothing is recorded
-    // or played until the user says yes and the loop starts listening.
-    let mut asr = win::voice::open_asr(&mut print)?;
+    // Ask for consent first. Nothing is recorded or played before the user
+    // says yes. The model may download on first use (announced before it
+    // starts) and loading Vosk takes a moment: after consent, keep reading the
+    // brain socket while that happens so the brain's keepalive pings are
+    // answered and the session stays open.
     let mut gate = Gate::terminal(a.yes).sharing(voice_disclosure(a));
     let mut recipients = disclosure::recipients(&created, &disclosure::env_base_url);
     recipients.extend(disclosure::brain_recipient(&a.brain));
     gate.check(&recipients, &mut print, &mut || c.keep_alive(KEEP_ALIVE_READ))?;
+    let mut asr = {
+        let mut keep_alive = || c.keep_alive(Duration::ZERO);
+        win::voice::open_asr(&mut print, &mut keep_alive)?
+    };
     // Real microphone, SAPI voice and the indicator only after consent.
     let mut mic = win::voice::CpalMic::new()?;
     let mut speaker = win::voice::SapiSpeaker::new()?;

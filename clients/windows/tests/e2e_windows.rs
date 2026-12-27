@@ -1294,14 +1294,16 @@ fn voice_mode_with_fake_parts_speaks_replies_and_obeys_the_shortcut() {
     wait_for(&rx, &mut seen, &mut proc, "the speaking indicator", |s| {
         s.iter().any(|l| l == "voice: indicator speaking")
     });
-    wait_for(&rx, &mut seen, &mut proc, "the first task done", |s| {
-        s.iter().any(|l| l == "voice: task done")
-    });
 
-    // Ctrl+Alt+Space pauses: the indicator hides and no second utterance is heard.
+    // Ctrl+Alt+Space pauses while the reply is speaking, before the second
+    // utterance starts: speech stops, the indicator hides, the first task
+    // still finishes, and no second utterance is heard while paused.
     send_keys(&pause_chord);
     wait_for(&rx, &mut seen, &mut proc, "voice off after the shortcut", |s| {
         s.iter().any(|l| l.contains("voice: voice off"))
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the first task done", |s| {
+        s.iter().any(|l| l == "voice: task done")
     });
     let quiet = Instant::now();
     while quiet.elapsed() < Duration::from_millis(700) {

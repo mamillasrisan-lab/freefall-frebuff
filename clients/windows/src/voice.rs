@@ -755,7 +755,7 @@ pub fn run<T: Transport>(client: &mut Client<T>, parts: VoiceParts) -> Result<()
     let mut enabled = true;
     let mut mic_on = false;
     let mut task_active = false;
-    let mut task_deadline: Option<Instant> = None;
+    let mut task_started: Option<Instant> = None;
     let mut last_frame = Instant::now();
     let mut result: Result<(), String> = capture_and_report(client, output);
 
@@ -792,13 +792,13 @@ pub fn run<T: Transport>(client: &mut Client<T>, parts: VoiceParts) -> Result<()
             }
         }
         if task_active {
-            let deadline = task_deadline.expect("active task has a deadline");
-            let now = Instant::now();
-            if now >= deadline {
+            let started = task_started.expect("active task has a start time");
+            let left = task_budget.saturating_sub(started.elapsed());
+            if left.is_zero() {
                 result = Err(TASK_TIMEOUT.into());
                 break;
             }
-            let event = match client.pump((deadline - now).min(tick)) {
+            let event = match client.pump(left.min(tick)) {
                 Ok(event) => event,
                 Err(e) => {
                     result = Err(e);
@@ -822,7 +822,7 @@ pub fn run<T: Transport>(client: &mut Client<T>, parts: VoiceParts) -> Result<()
                 Some(BrainEvent::TaskUpdated(task)) => match task.state.as_str() {
                     "done" => {
                         task_active = false;
-                        task_deadline = None;
+                        task_started = None;
                         output("voice: task done".into());
                         if !speaker.is_speaking() {
                             if enabled {
@@ -845,8 +845,7 @@ pub fn run<T: Transport>(client: &mut Client<T>, parts: VoiceParts) -> Result<()
                 _ => {}
             }
             if task_active {
-                let now = Instant::now();
-                if now >= deadline {
+                if task_started.is_some_and(|s| s.elapsed() >= task_budget) {
                     result = Err(TASK_TIMEOUT.into());
                     break;
                 }
@@ -930,7 +929,7 @@ pub fn run<T: Transport>(client: &mut Client<T>, parts: VoiceParts) -> Result<()
         }
         output(format!("voice: sent \"{}\"", one_line(&text)));
         task_active = true;
-        task_deadline = Some(Instant::now() + task_budget);
+        task_started = Some(Instant::now());
         continue 'voices;
     }
     if mic_on {

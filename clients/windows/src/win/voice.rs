@@ -35,7 +35,6 @@ use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::{GUID, PCSTR, PCWSTR};
 
 use crate::voice::{self, Asr, Mic, ModelSpec, Resampler, Speaker};
-use crate::win::indicator::Indicator;
 
 /// CLSID_SpVoice (SAPI 5): the built-in Windows speech voice.
 const CLSID_SP_VOICE: GUID = GUID::from_u128(0x96749377_3391_11d2_9ee3_00c04f797396);
@@ -223,7 +222,10 @@ unsafe fn symbol<T: Copy>(lib: HMODULE, name: &[u8], what: &str) -> Result<T, St
 
 fn load_vosk() -> Result<VoskApi, String> {
     let path: Option<PathBuf> = if let Some(p) = std::env::var_os("FREEFALL_VOSK_DLL").filter(|p| !p.is_empty()) {
-        Some(PathBuf::from(p))
+        let p = PathBuf::from(p);
+        // LoadLibraryExW with the search flags wants a full path: resolve a
+        // bare or relative name against the current folder first.
+        Some(std::fs::canonicalize(&p).unwrap_or(p))
     } else {
         std::env::current_exe()
             .ok()
@@ -374,7 +376,8 @@ pub fn model_cache_dir() -> Result<PathBuf, String> {
 
 /// Fetch `url` (https) to `dest` with WinHTTP. The caller checks size and
 /// SHA-256 before using the file.
-fn download(url: &str, dest: &Path) -> Result<(), String> {
+fn download(url: &str, dest: &Path, keep_alive: &mut dyn FnMut()) -> Result<(), String> {
+    keep_alive();
     let rest = url
         .strip_prefix("https://")
         .ok_or("voice: the model URL must use https://")?;
@@ -484,6 +487,9 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
             file.write_all(&buf[..read as usize])
                 .map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
             total += read as u64;
+            // Reading the brain socket answers its keepalive ping, so a slow
+            // first-use download does not let the session time out.
+            keep_alive();
             if total > MAX_DOWNLOAD_BYTES {
                 return Err(format!("download of {url} is larger than {MAX_DOWNLOAD_BYTES} bytes"));
             }
@@ -496,15 +502,18 @@ fn download(url: &str, dest: &Path) -> Result<(), String> {
 
 /// Download the model on first use (size and SHA-256 checked), unpack it
 /// safely, and open Vosk on it. Announces the download before it starts.
-pub fn open_asr(output: &mut dyn FnMut(String)) -> Result<VoskAsr, String> {
+pub fn open_asr(output: &mut dyn FnMut(String), keep_alive: &mut dyn FnMut()) -> Result<VoskAsr, String> {
     let cache = model_cache_dir()?;
     let env_dir = std::env::var_os(voice::MODEL_DIR_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    let mut fetch = |part: &Path, _: &ModelSpec| download(voice::MODEL.url, part);
+    let mut fetch = |part: &Path, _: &ModelSpec| download(voice::MODEL.url, part, keep_alive);
     let model = voice::ensure_model(&voice::MODEL, &cache, env_dir, &mut fetch, output)?;
+    keep_alive();
     output(format!("voice: loading the Vosk model from {}", model.display()));
-    VoskAsr::new(&model)
+    let asr = VoskAsr::new(&model)?;
+    keep_alive();
+    Ok(asr)
 }
 
 // --- speech (SAPI ISpVoice on a worker thread) ------------------------------
@@ -665,30 +674,4 @@ fn speech_thread(rx: Receiver<SpeechMsg>, speaking: Arc<AtomicBool>, ready: Send
         drop(voice);
         CoUninitialize();
     }
-}
-
-// --- the real voice parts together -----------------------------------------
-
-/// The real microphone, transcriber, speaker and indicator for one run.
-pub struct RealVoice {
-    pub mic: CpalMic,
-    pub asr: VoskAsr,
-    pub speaker: SapiSpeaker,
-    pub indicator: Indicator,
-}
-
-/// Build the real parts after consent: microphone, loaded model, SAPI voice
-/// and the indicator window. The microphone stream and the indicator stay
-/// off until the voice loop starts listening.
-pub fn parts(output: &mut dyn FnMut(String)) -> Result<RealVoice, String> {
-    let asr = open_asr(output)?;
-    let mic = CpalMic::new()?;
-    let speaker = SapiSpeaker::new()?;
-    let indicator = Indicator::start()?;
-    Ok(RealVoice {
-        mic,
-        asr,
-        speaker,
-        indicator,
-    })
 }
