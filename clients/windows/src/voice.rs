@@ -1312,7 +1312,9 @@ mod tests {
     impl Brain {
         fn say(&mut self, kind: &str, data: Value) {
             let env = json!({"type": kind, "id": "evt_b", "session": "s_1", "ts": 1.0, "data": data});
-            self.0.send_text(env.to_string()).unwrap();
+            // The client can stop (Esc twice) right after the reply; a later
+            // event of the same burst then has no reader, which is expected.
+            let _ = self.0.send_text(env.to_string());
         }
         fn next(&mut self) -> (String, Value) {
             match self
