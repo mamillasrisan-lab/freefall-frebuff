@@ -623,6 +623,7 @@ def _model_fixes(
     if not usable and sys.platform == "win32":
         fixes.append(
             "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
+            "Or use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
             "For an offline demo run freefall run --provider fake:demo --text hi"
         )
     elif not usable:

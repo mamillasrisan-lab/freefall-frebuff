@@ -629,16 +629,23 @@ def make_codex_stub(folder: Path) -> tuple[Path, Path]:
     folder.mkdir(parents=True, exist_ok=True)
     settings = folder / "settings.json"
     settings.write_text("{}")
-    exe = folder / "codex"
-    exe.write_text(
-        f"#!{sys.executable}\nimport json, os, runpy, sys, time\n"
+    body = (
+        "import json, os, runpy, sys, time\n"
         f"os.environ.update(json.load(open({str(settings)!r}, encoding='utf-8')))\n"
         "if sys.argv[1:2] == ['app-server']:\n"
         "    time.sleep(float(os.environ.get('BENCH_CODEX_START_MS') or 0) / 1000)\n"
-        f"runpy.run_path({str(ROOT / 'tests' / 'codex_stub.py')!r}, run_name='__main__')\n",
-        encoding="utf-8",
+        f"runpy.run_path({str(ROOT / 'tests' / 'codex_stub.py')!r}, run_name='__main__')\n"
     )
-    exe.chmod(0o755)
+    if sys.platform == "win32":
+        # npm's `codex.cmd`: cmd.exe runs the same Python launcher.
+        launcher = folder / "codex.py"
+        launcher.write_text(body, encoding="utf-8")
+        exe = folder / "codex.cmd"
+        exe.write_text(f'@echo off\r\n"{sys.executable}" "{launcher}" %*\r\n', encoding="utf-8")
+    else:
+        exe = folder / "codex"
+        exe.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        exe.chmod(0o755)
     return exe, settings
 
 
