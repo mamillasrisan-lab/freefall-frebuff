@@ -82,7 +82,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev]"
-          python -m pytest -p no:cacheprovider --tb=short tests/test_chatgpt_provider.py tests/test_provider_warm.py tests/test_bench_speed.py tests/test_ci_gate.py tests/test_firstrun.py tests/test_doctor_ping.py tests/test_doctor_selected_local.py tests/test_report_width.py tests/test_app_status.py tests/test_providers_plus.py 2>&1 | Tee-Object -FilePath pytest-win.log
+          python -m pytest -p no:cacheprovider --tb=short 2>&1 | Tee-Object -FilePath pytest-win.log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
             Get-Content pytest-win.log | Select-String -Pattern '^(FAILED|ERROR) ' | Select-Object -First 15 | ForEach-Object { Write-Host "::error::$($_.Line)" }

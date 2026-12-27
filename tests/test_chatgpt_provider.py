@@ -343,9 +343,9 @@ def test_login_status_runs_only_the_cli(codex):
     env = set(codex.entries()[0]["env"]) - {"CODEX_STUB_LOG", "CODEX_STUB_MODE"}
     allowed = chatgpt._ENV_KEEP | {"PATH"}
     if sys.platform == "win32":
-        # cmd.exe adds hidden per-drive names (=C:, =D:); Windows keeps mixed-case names.
+        # cmd.exe adds the per-drive names (=C:, =D:) and PROMPT; Windows keeps mixed-case names.
         allowed = {k.upper() for k in chatgpt._ENV_KEEP | chatgpt._WINDOWS_ENV_KEEP | {"PATH"}}
-        env = {k for k in env if not k.startswith("=")}
+        env = {k for k in env if not k.startswith("=") and k != "PROMPT"}
         extra = {k for k in env if k.upper() not in allowed and not k.startswith("LC_")}
     else:
         extra = {k for k in env if k not in allowed and not k.startswith("LC_")}
