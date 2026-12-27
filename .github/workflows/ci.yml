@@ -298,6 +298,12 @@ jobs:
         with:
           fail-on-severity: high
           allow-licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, PSF-2.0, Python-2.0, Unicode-3.0, Unlicense, 0BSD, Zlib, CC0-1.0, IJG
+          # alsa 0.11.0 is a Linux-only dependency of cpal (the Windows voice mode's
+          # microphone crate). Its Cargo.toml says "Apache-2.0/MIT" with a slash:
+          # MIT OR Apache-2.0 in the old syntax, both on the allow list here and in
+          # clients/deny.toml. GitHub reads the slash form as the invalid
+          # LicenseRef-bad-apache-2.0mit, so allow this one package by purl.
+          allow-dependencies-licenses: pkg:cargo/alsa@0.11.0
           comment-summary-in-pr: never
 
   # Build only, never published. The bundled Python (python.org embeddable,
