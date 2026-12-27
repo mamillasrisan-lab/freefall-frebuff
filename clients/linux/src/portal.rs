@@ -253,12 +253,18 @@ pub fn wait_response<T>(
     match answered.recv_timeout(wait) {
         Ok(Some(msg)) => Ok(msg),
         Ok(None) | Err(RecvTimeoutError::Disconnected) => Err("the portal went away".into()),
+        Err(RecvTimeoutError::Timeout) => Err(no_response(method, wait, picker)),
+    }
+}
+
+/// The error when a portal Response did not arrive within `wait`.
+/// `picker`: the wait is the user's, so the error names the whole picker wait.
+pub fn no_response(method: &str, wait: Duration, picker: bool) -> String {
+    if picker {
         // The whole picker wait, not what was left of it for this step.
-        Err(RecvTimeoutError::Timeout) if picker => Err(picker_timed_out(method, PICKER_TIMEOUT)),
-        Err(RecvTimeoutError::Timeout) => Err(format!(
-            "the portal did not answer {method} within {} s",
-            wait.as_secs()
-        )),
+        picker_timed_out(method, PICKER_TIMEOUT)
+    } else {
+        format!("the portal did not answer {method} within {} s", wait.as_secs())
     }
 }
 

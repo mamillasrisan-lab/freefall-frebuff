@@ -465,7 +465,7 @@ mod linux {
 
     #[cfg(feature = "pipewire")]
     fn frame_source(
-        fd: zbus::zvariant::OwnedFd,
+        fd: zbus::OwnedFd,
         stream: &crate::portal::Stream,
         private: bool,
     ) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
@@ -474,7 +474,7 @@ mod linux {
 
     #[cfg(not(feature = "pipewire"))]
     fn frame_source(
-        _fd: zbus::zvariant::OwnedFd,
+        _fd: zbus::OwnedFd,
         _stream: &crate::portal::Stream,
         _private: bool,
     ) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
