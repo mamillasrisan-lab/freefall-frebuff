@@ -625,7 +625,8 @@ def make_codex_stub(folder: Path) -> tuple[Path, Path]:
     """A `codex` executable that is tests/codex_stub.py (no model, no network),
     and the settings file it loads. Freefall gives Codex a trimmed
     environment, so the settings travel in that file. BENCH_CODEX_START_MS
-    delays `app-server` before it answers: a cold start of that length."""
+    delays `app-server` before it answers: a cold start of that length. On
+    Windows it is npm's `codex.cmd`, which runs the same Python launcher."""
     folder.mkdir(parents=True, exist_ok=True)
     settings = folder / "settings.json"
     settings.write_text("{}")
@@ -641,7 +642,7 @@ def make_codex_stub(folder: Path) -> tuple[Path, Path]:
         launcher = folder / "codex.py"
         launcher.write_text(body, encoding="utf-8")
         exe = folder / "codex.cmd"
-        exe.write_text(f'@echo off\r\n"{sys.executable}" "{launcher}" %*\r\n', encoding="utf-8")
+        exe.write_text(f'@echo off\r\n"{sys.executable}" "{launcher}" %*\r\n', encoding="utf-8", newline="")
     else:
         exe = folder / "codex"
         exe.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")

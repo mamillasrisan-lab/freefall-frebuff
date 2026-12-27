@@ -26,7 +26,7 @@ from freefall.server import session as session_mod
 
 @pytest.fixture
 def codex(tmp_path, monkeypatch):
-    return make_codex_stub(tmp_path)
+    return make_codex_stub(tmp_path, monkeypatch)
 
 
 def stub_settings(codex, **env):

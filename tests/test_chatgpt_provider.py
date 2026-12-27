@@ -44,11 +44,22 @@ def _ignore_real_codex_install(monkeypatch):
     monkeypatch.setattr(chatgpt, "_candidate_dirs", lambda home: [d for d in real(home) if d.startswith(str(home))])
 
 
-def make_codex_stub(tmp_path):
+@pytest.fixture(autouse=True)
+def _windows_profile(tmp_path, monkeypatch):
+    """Windows trusts only files inside the user's profile (%USERPROFILE%). CI
+    puts pytest's tmp_path on another drive (D:\\a\\_temp), so make tmp_path
+    the profile for these tests: the owner check still uses the real API."""
+    if sys.platform == "win32":
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+
+def make_codex_stub(tmp_path, monkeypatch=None):
     """A `codex` executable that is the stub, plus its JSONL log. Freefall gives
     Codex a trimmed environment, so the stub's settings travel in a file the
     wrapper loads, not in environment variables. On Windows it is `codex.cmd`,
     as npm installs it, that runs the same Python launcher."""
+    if sys.platform == "win32" and monkeypatch is not None:
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
     exe_dir = tmp_path / "bin"
     exe_dir.mkdir()
     settings = tmp_path / "stub-settings.json"
@@ -62,7 +73,7 @@ def make_codex_stub(tmp_path):
         launcher = tmp_path / "codex_stub_launcher.py"
         launcher.write_text(body, encoding="utf-8")
         exe = exe_dir / "codex.cmd"
-        exe.write_text(f'@echo off\r\n"{sys.executable}" "{launcher}" %*\r\n', encoding="utf-8")
+        exe.write_text(f'@echo off\r\n"{sys.executable}" "{launcher}" %*\r\n', encoding="utf-8", newline="")
     else:
         exe = exe_dir / "codex"
         exe.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
@@ -81,7 +92,7 @@ def make_codex_stub(tmp_path):
 
 @pytest.fixture
 def codex(tmp_path, monkeypatch):
-    return make_codex_stub(tmp_path)
+    return make_codex_stub(tmp_path, monkeypatch)
 
 
 def provider_for(codex, **kw):

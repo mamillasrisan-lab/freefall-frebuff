@@ -155,6 +155,9 @@ def test_codex_stub_planner_runs_a_task_with_its_start_up_delay(bench, tmp_path,
     """--planner codex-stub: the chatgpt: provider on tests/codex_stub.py, a
     fresh app-server per run that takes --codex-start-ms to answer."""
     monkeypatch.setattr(os, "environ", os.environ.copy())
+    if sys.platform == "win32":
+        # Windows trusts only Codex inside the user's profile; CI puts tmp_path on D:.
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
     from freefall.server import dispatch, session
 
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set(dispatch.SCRIPTED_VENDORS))
