@@ -24,6 +24,18 @@ final class FakeSink: PCMSink {
     func flush() { lock.lock(); _flushes += 1; lock.unlock() }
 }
 
+/// The test's handles on the streams a fake fetch returned, in call order.
+final class StreamGates: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [AsyncThrowingStream<Data, Error>.Continuation] = []
+    var count: Int { lock.lock(); defer { lock.unlock() }; return list.count }
+    func add(_ c: AsyncThrowingStream<Data, Error>.Continuation) { lock.lock(); list.append(c); lock.unlock() }
+    func at(_ i: Int) -> AsyncThrowingStream<Data, Error>.Continuation? {
+        lock.lock(); defer { lock.unlock() }
+        return list.indices.contains(i) ? list[i] : nil
+    }
+}
+
 /// Everything offline: no capture, no microphone, no sound, no posted events.
 @Suite struct GuideTests {
     static let acting: [Command] = [
@@ -223,34 +235,16 @@ final class FakeSink: PCMSink {
 
     // MARK: Cloud voice, streamed
 
-    /// A fetch that yields `chunks` one by one, waiting `gap` between them.
-    static func slowFetch(_ chunks: [Data], gap: UInt64 = 40_000_000, requests: Box<[URLRequest]>) -> OpenAISpeech.Fetch {
-        { req in
-            requests.value.append(req)
-            return AsyncThrowingStream { c in
-                let t = Task {
-                    for ch in chunks {
-                        try? await Task.sleep(nanoseconds: gap)
-                        if Task.isCancelled { break }
-                        c.yield(ch)
-                    }
-                    c.finish()
-                }
-                c.onTermination = { _ in t.cancel() }
-            }
-        }
-    }
-
     final class Box<T> { var value: T; init(_ v: T) { value = v } }
 
-    func waitUntil(_ cond: () -> Bool, timeout: Double = 2) async {
-        let end = Date().addingTimeInterval(timeout)
+    /// Only a guard against a hang: the tests wait for the thing they check
+    /// (never for a fixed time), so a loaded runner just makes them slower.
+    static let lineEndTimeout: Double = 30
+
+    func waitUntil(_ cond: () -> Bool, timeout: Double? = nil) async {
+        let end = Date().addingTimeInterval(timeout ?? Self.lineEndTimeout)
         while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
-
-    /// Only a guard against a hang: the stop tests wait for the line to end,
-    /// never for a fixed time, so a loaded runner just makes them slower.
-    static let lineEndTimeout: Double = 30
 
     /// Called from a sink holding a chunk: blocks until `stop` has ended
     /// `line`, and returns whether it did before `lineEndTimeout`.
@@ -394,24 +388,42 @@ final class FakeSink: PCMSink {
         #expect(sink.events == ["play 1", "flush"])
     }
 
-    @Test func stopCancelsCloudPlayback() async {
+    @Test func stopCancelsCloudPlayback() async throws {
         let sink = FakeSink()
         let reqs = Box<[URLRequest]>([])
         let chunk = Data(repeating: 1, count: 4_800)
-        let tts = OpenAISpeech(key: "k", sink: sink, fetch: Self.slowFetch(Array(repeating: chunk, count: 20), requests: reqs))
+        // The test feeds each stream one piece at a time: no fixed gap or short
+        // timeout can race a stalled runner.
+        let gates = StreamGates()
+        let tts = OpenAISpeech(key: "k", sink: sink, fetch: { req in
+            reqs.value.append(req)
+            return AsyncThrowingStream { gates.add($0) }
+        })
         tts.speak("one long line")
         tts.speak("a second line that must never play")
-        await waitUntil { !sink.chunks.isEmpty }
+        await waitUntil { gates.count == 1 }
+        let line = try #require(gates.at(0))
+        line.yield(chunk)
+        await waitUntil { sink.chunks.count == 1 }
         tts.stop()
-        let played = sink.chunks.count
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        #expect(sink.chunks.count == played && played < 20)  // nothing more after stop
+        // The rest of the stream arrives after the stop: none of it plays.
+        line.yield(chunk)
+        line.yield(chunk)
+        line.finish()
+        #expect(sink.chunks.count == 1)  // nothing more after stop
         #expect(sink.flushes == 1)  // what was scheduled is dropped
         #expect(reqs.value.count == 1)  // the queued line was never fetched
-        // It speaks again after a stop.
+        // It speaks again after a stop: a fresh stream, and only its first chunk plays.
         tts.speak("again")
-        await waitUntil { reqs.value.count == 2 }
+        await waitUntil { gates.count == 2 }
+        let again = try #require(gates.at(1))
+        again.yield(Data(repeating: 2, count: 4_800))
+        again.finish()
+        await waitUntil { sink.chunks.count == 2 }
+        #expect(sink.chunks.map { $0.first ?? 0 } == [1, 2])
         #expect(reqs.value.count == 2)
+        let body = try JSONSerialization.jsonObject(with: try #require(reqs.value[1].httpBody)) as? [String: Any]
+        #expect(body?["input"] as? String == "again")
         tts.stop()
     }
 

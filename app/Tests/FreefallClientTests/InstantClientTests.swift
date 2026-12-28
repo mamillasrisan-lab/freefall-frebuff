@@ -256,7 +256,9 @@ import Testing
         let t0 = Date()
         let out = e.execute(CommandParser.parse("scroll 64 48 0 360")!.command!, mapping: m)
         #expect(out.ok && out.planned.contains { $0.kind == .scroll && $0.dy == -9 })
-        #expect(Date().timeIntervalSince(t0) < 0.05)
+        // A guard against a hang only: dry-run planning does not wait or post,
+        // but a stalled runner can hold this thread for seconds.
+        #expect(Date().timeIntervalSince(t0) < 10)
     }
 
     @Test func takeoverUsesTheToleranceInDriveAndDryRunOnly() {

@@ -119,13 +119,20 @@ import Testing
         s.close()
     }
 
+    /// Only a guard against a hang: the created timer fires on main, so a
+    /// stalled runner just makes the wait longer.
+    @MainActor func waitUntil(_ timeout: Double = 30, _ cond: () -> Bool) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
     @MainActor @Test func aListenerThatNeverAnswersIsClosed() async throws {
         let (s, sent) = session(owner: true)
         var why: String?
         s.events.disconnected = { why = $0 }
         s.createdTimeout = 0.05
         s.opened()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        await waitUntil { why != nil }
         #expect(why == ClientSession.noAnswer && s.stopped)
         #expect(sent.value.map(\.type) == [EventType.sessionCreate])
         // A brain that answered in time is never closed by the timer.

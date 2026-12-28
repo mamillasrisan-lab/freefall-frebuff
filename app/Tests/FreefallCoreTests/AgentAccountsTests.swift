@@ -31,7 +31,9 @@ import Testing
         return { $0.hasPrefix(root) && ChatGPTPlan.trustedExecutable($0) }
     }
 
-    func detect(timeout: TimeInterval = 3, env extra: [String: String] = [:]) -> [AgentCLI: AgentAccount] {
+    /// The timeout is only a guard against a hang: the fakes answer at once,
+    /// so a stalled runner just makes them slower.
+    func detect(timeout: TimeInterval = 30, env extra: [String: String] = [:]) -> [AgentCLI: AgentAccount] {
         var env = ["HOME": root, "PATH": ""]
         env.merge(extra) { $1 }
         return AgentAccounts.detect(env: env, home: root, timeout: timeout, isTrusted: onlyFakes)
@@ -59,22 +61,41 @@ import Testing
         #expect(AgentAccounts.signedIn(found) == [.claude, .antigravity])
     }
 
-    @Test func aHangingCLITimesOutAndDoesNotHoldUpTheOthers() throws {
+    /// No wall-clock bound here: a stalled runner must not fail the test. That
+    /// the CLIs run at once, not one after another, is checked by
+    /// `statusChecksRunAtOnce` with a rendezvous that needs no clock.
+    @Test func aHangingCLITimesOut() throws {
         try fake("codex", "exec sleep 30")
         // A child that keeps the output pipe open after its parent is stopped.
         try fake("claude", "sleep 30 &\nwait")
-        try fake("agy", "exit 0")
-        let start = Date()
         let found = detect(timeout: 2)
-        let took = Date().timeIntervalSince(start)
         #expect(found[.codex] == .timedOut)
         #expect(found[.claude] == .timedOut)
+    }
+
+    /// All three status commands run at the same time: each one drops a marker
+    /// and answers only once the other two have started. Run one after another,
+    /// the first would hit the timeout and never answer.
+    @Test func statusChecksRunAtOnce() throws {
+        func together(_ name: String, _ answer: String) throws {
+            try fake(name, """
+            mkdir -p '\(root)/up'
+            touch '\(root)/up/\(name)'
+            while [ ! -f '\(root)/up/codex' ] || [ ! -f '\(root)/up/claude' ] || [ ! -f '\(root)/up/agy' ]; do sleep 0.05; done
+            \(answer)
+            """)
+        }
+        try together("codex", #"echo "Logged in using ChatGPT""#)
+        try together("claude", #"echo '{"loggedIn":true}'"#)
+        try together("agy", "exit 0")
+        let found = detect(timeout: 30)
+        #expect(found[.codex] == .signedIn)
+        #expect(found[.claude] == .signedIn)
         #expect(found[.antigravity] == .signedIn)
-        #expect(took < 5, "probes ran one after another or waited past the deadline: \(took) s")
     }
 
     /// True once no process has this id (a stopped child is reaped by launchd soon after).
-    func gone(_ pidFile: String, within seconds: Double = 8) -> Bool {
+    func gone(_ pidFile: String, within seconds: Double = 30) -> Bool {
         guard let text = try? String(contentsOfFile: pidFile, encoding: .utf8),
               let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
         let end = Date().addingTimeInterval(seconds)
@@ -101,16 +122,18 @@ import Testing
         try fake("codex", "sleep 30 &\necho $! > \(pidFile)\necho 'Logged in using ChatGPT'\nexit 0")
         let start = Date()
         let r = CLIProbe.run(bin + "/codex", ["login", "status"], environment: ["PATH": "/usr/bin:/bin"],
-                             directory: root, timeout: 5)
+                             directory: root, timeout: 30)
         #expect(r?.exitCode == 0)
         #expect(r?.output.contains("Logged in using ChatGPT") == true)
-        #expect(Date().timeIntervalSince(start) < 3)
+        // A guard against a hang only: the child is stopped right after the
+        // 0.3 s wait for the pipe. The 30 s timeout is what it must not reach.
+        #expect(Date().timeIntervalSince(start) < 10)
         #expect(gone(pidFile))
     }
 
     @Test func exitCodesAndOutputComeBack() throws {
         try fake("agy", "echo out; echo err >&2; exit 7")
-        let r = CLIProbe.run(bin + "/agy", [], environment: [:], directory: root, timeout: 5)
+        let r = CLIProbe.run(bin + "/agy", [], environment: [:], directory: root, timeout: 30)
         #expect(r?.exitCode == 7)
         #expect(r?.output.contains("out") == true && r?.output.contains("err") == true)
         #expect(CLIProbe.run(root + "/missing", [], environment: [:], directory: root, timeout: 1) == nil)

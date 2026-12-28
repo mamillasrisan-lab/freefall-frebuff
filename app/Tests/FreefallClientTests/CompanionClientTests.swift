@@ -48,6 +48,13 @@ final class FakeInputs: AudioInputListing {
         #expect(ClientSession.insertRefusal(mode: .drive, targetApp: "Notes", targetFrontmost: false)?.hasPrefix("off_target_app") == true)
     }
 
+    /// Only a guard against a hang: the line runs on the executor queue and
+    /// reports back on main, so a stalled runner just makes the wait longer.
+    func waitUntil(_ cond: () -> Bool) async {
+        let end = Date().addingTimeInterval(30)
+        while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
     /// Drive without consent: if the Insert guard ever failed, the backend
     /// would refuse (`mode_unavailable`), so this test can never type.
     @Test func privateModeInsertInDriveIsRefusedOffTheSharedApp() async throws {
@@ -68,7 +75,7 @@ final class FakeInputs: AudioInputListing {
             #expect(s.insertAnswer("Meet at 3 pm."))
             s.queue = [WireCommand(cmdID: "c_ins", line: try #require(AnswerText.typeLine("Meet at 3 pm.")), frameSeq: nil, mode: "drive")]
             s.pump()
-            for _ in 0..<100 where done.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+            await waitUntil { !done.isEmpty }
             return try #require(done.first)
         }
 
@@ -86,7 +93,7 @@ final class FakeInputs: AudioInputListing {
         done.removeAll()
         s.queue = [WireCommand(cmdID: "c_model", line: #"type "x""#, frameSeq: nil, mode: "drive")]
         s.pump()
-        for _ in 0..<100 where done.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        await waitUntil { !done.isEmpty }
         #expect(done.first?.error == "mode_unavailable")
     }
 
@@ -119,7 +126,7 @@ final class FakeInputs: AudioInputListing {
         let line = try #require(AnswerText.typeLine("Meet at 3 pm.\nBring slides."))
         s.queue = [WireCommand(cmdID: "c_insert", line: line, frameSeq: nil, mode: "dry-run")]
         s.pump()
-        for _ in 0..<100 where done.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        await waitUntil { !done.isEmpty }
         let (cmd, out) = try #require(done.first)
         #expect(cmd.cmd_id == "c_insert")
         #expect(out.ok && out.via == "dry-run")

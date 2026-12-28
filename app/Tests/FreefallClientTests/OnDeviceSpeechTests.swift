@@ -101,8 +101,11 @@ final class FakeRecognizer: OnDeviceRecognizer {
         s.endAudio()
     }
 
+    /// Only a guard against a hang: the recognizer answers on its own queue,
+    /// so a stalled runner just makes the wait longer.
     func waitFor(_ done: () -> Bool) async throws {
-        for _ in 0..<200 where !done() { try await Task.sleep(nanoseconds: 5_000_000) }
+        let end = Date().addingTimeInterval(30)
+        while !done() && Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
     }
 
     @Test func aRecordingTheBrainCouldNotTranscribeIsSentAsTextFromAppleOnDevice() async throws {

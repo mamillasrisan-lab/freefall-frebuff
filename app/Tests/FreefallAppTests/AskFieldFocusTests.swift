@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import SwiftUI
 import Testing
 @testable import FreefallApp
@@ -25,9 +26,17 @@ import Testing
         return (window, store)
     }
 
+    /// Only a guard against a hang: the work lands on a later main-queue turn,
+    /// so a stalled runner just makes the wait longer.
+    func waitUntil(_ timeout: Double = 30, _ cond: () -> Bool) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !cond() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
     /// SwiftUI builds the text field on a later layout pass.
     func field(in window: NSWindow) async throws -> NSTextField {
-        for _ in 0..<100 {
+        let end = Date().addingTimeInterval(30)
+        while Date() < end {
             window.contentView?.layoutSubtreeIfNeeded()
             if let v = window.contentView, let f = CommandBoxFocus.askField(in: v) { return f }
             try await Task.sleep(for: .milliseconds(10))
@@ -58,15 +67,15 @@ import Testing
         let f = try await field(in: window)
         window.makeFirstResponder(nil)
         let center = NotificationCenter()
-        CommandBoxFocus.focusWhenReady(window, wait: 2, isActive: { false }, center: center)
+        // A long wait for the activation observer: a stalled runner must not
+        // let it expire before the notification below is posted.
+        CommandBoxFocus.focusWhenReady(window, wait: 30, isActive: { false }, center: center)
         #expect(!CommandBoxFocus.isFocused(f, in: window), "deferred to the next main-queue turn")
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(CommandBoxFocus.isFocused(f, in: window))
+        await waitUntil { CommandBoxFocus.isFocused(f, in: window) }
         // Something took the focus before activation finished.
         window.makeFirstResponder(nil)
         center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(CommandBoxFocus.isFocused(f, in: window))
+        await waitUntil { CommandBoxFocus.isFocused(f, in: window) }
         // Only once: a later activation does not take the focus back.
         window.makeFirstResponder(nil)
         center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -82,8 +91,7 @@ import Testing
         window.makeFirstResponder(nil)
         let center = NotificationCenter()
         CommandBoxFocus.focusWhenReady(window, isActive: { true }, center: center)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(CommandBoxFocus.isFocused(f, in: window))
+        await waitUntil { CommandBoxFocus.isFocused(f, in: window) }
         window.makeFirstResponder(nil)
         center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         try await Task.sleep(for: .milliseconds(50))

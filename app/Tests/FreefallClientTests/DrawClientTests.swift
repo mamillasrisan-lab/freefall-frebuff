@@ -10,7 +10,9 @@ import Testing
 @MainActor @Suite struct DrawClientTests {
     let m = Mapping(shotW: 1000, shotH: 500, display: DisplayGeometry(id: 1, x: 100, y: 50, widthPt: 500, heightPt: 250, scale: 2))
 
-    func waitUntil(_ cond: () -> Bool, timeout: Double = 3) async {
+    /// Only a guard against a hang: the lines run on the overlay's queues and
+    /// report back, so a stalled runner just makes the wait longer.
+    func waitUntil(_ cond: () -> Bool, timeout: Double = 30) async {
         let end = Date().addingTimeInterval(timeout)
         while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
