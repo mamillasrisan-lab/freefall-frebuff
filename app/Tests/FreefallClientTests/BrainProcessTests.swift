@@ -151,9 +151,9 @@ import Testing
         defer { close(fd) }
         let start = Date()
         #expect(!BrainProcess.probe(host: "127.0.0.1", port: port), "accepts TCP, never answers the WebSocket")
-        // A guard against a hang only: the probe is capped (a stalled runner
-        // can add seconds), an uncapped wait would sit for about a minute.
-        #expect(Date().timeIntervalSince(start) < 10, "the check is capped")
+        // A guard against a hang only: the probe is capped at 1 s, while an
+        // uncapped wait would sit for about a minute.
+        #expect(Date().timeIntervalSince(start) < 30, "the check is capped")
     }
 
     @Test func anotherProgramOnThePortIsNotUsedAndAllPortsTakenSaysSo() {

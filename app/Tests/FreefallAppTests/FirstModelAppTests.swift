@@ -51,8 +51,6 @@ private func freshState(suite: String = "ai.freefall.app.first-model-tests") -> 
     s.listOllamaModels = { done in done(["llama3:8b", "qwen2.5vl:7b"]) }
     var finished = false
     s.pickFirstModel { finished = true }
-    // A guard against a hang only: the checks answer on a background queue
-    // and report back on main, so a stalled runner just makes this loop longer.
     let deadline = Date().addingTimeInterval(30)
     while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     #expect(s.provider == "Local")

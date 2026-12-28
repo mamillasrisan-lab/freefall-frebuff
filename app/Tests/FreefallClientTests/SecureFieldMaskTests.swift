@@ -328,9 +328,9 @@ import Testing
         let start = Date()
         // The app does not answer (as under kill -STOP): the frame is held after the limit.
         #expect(prober.run(limit: 0.1) { release.wait(); return .none } == .unknown)
-        // A guard against a hang only: a stalled runner can add seconds to the
-        // 0.1 s limit.
-        #expect(Date().timeIntervalSince(start) < 10)
+        // A guard against a hang only: the call returns at its 0.1 s limit, so
+        // a stalled runner would have to delay it this long to fail.
+        #expect(Date().timeIntervalSince(start) < 30)
         // While that probe is still stuck, the next frames are held at once:
         // the work is not even queued.
         var ran = false

@@ -113,21 +113,26 @@ import Testing
         let r = CLIProbe.run(bin + "/claude", [], environment: ["PATH": "/usr/bin:/bin"], directory: root, timeout: 1,
                              onStart: { leader = $0 })
         #expect(r == nil)
-        #expect(leader > 0 && getpgid(leader) == -1)  // the CLI itself is gone
+        #expect(leader > 0)
+        // The reap wait is capped at 1 s: a stalled runner can reap the leader
+        // later, so poll for it instead of checking once.
+        let end = Date().addingTimeInterval(30)
+        while leader > 0 && getpgid(leader) != -1 && Date() < end { Thread.sleep(forTimeInterval: 0.05) }
+        #expect(leader > 0 && getpgid(leader) == -1, "the CLI itself is still running")
         #expect(gone(pidFile), "the child the CLI left behind is still running")
     }
 
     @Test func aChildLeftBehindAfterANormalExitIsStoppedToo() throws {
         let pidFile = root + "/child.pid"
-        try fake("codex", "sleep 30 &\necho $! > \(pidFile)\necho 'Logged in using ChatGPT'\nexit 0")
+        try fake("codex", "sleep 60 &\necho $! > \(pidFile)\necho 'Logged in using ChatGPT'\nexit 0")
         let start = Date()
         let r = CLIProbe.run(bin + "/codex", ["login", "status"], environment: ["PATH": "/usr/bin:/bin"],
                              directory: root, timeout: 30)
         #expect(r?.exitCode == 0)
         #expect(r?.output.contains("Logged in using ChatGPT") == true)
         // A guard against a hang only: the child is stopped right after the
-        // 0.3 s wait for the pipe. The 30 s timeout is what it must not reach.
-        #expect(Date().timeIntervalSince(start) < 10)
+        // 0.3 s wait for the pipe; waiting for it would take its 60 s sleep.
+        #expect(Date().timeIntervalSince(start) < 30)
         #expect(gone(pidFile))
     }
 
