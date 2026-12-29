@@ -19,6 +19,15 @@ path = "src/bin/fixture.rs"
 
 [dependencies]
 freefall-client-core.workspace = true
+# Offline voice mode, OS-neutral parts: model archive verification (SHA-256)
+# and safe extraction, on every OS so the tests run anywhere. Pinned exactly.
+sha2 = "=0.11.3"
+serde_json.workspace = true
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# Microphone capture (cpal, Apache-2.0). Windows only: no other OS builds voice.
+[target.'cfg(windows)'.dependencies]
+cpal = "=0.18.2"
 
 # Microsoft's own projection of the Windows API, pinned exactly (Cargo.lock
 # holds every transitive crate with its checksum). Only the features used.
@@ -40,6 +49,8 @@ features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
+    "Win32_Media_Speech",
+    "Win32_Networking_WinHttp",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",

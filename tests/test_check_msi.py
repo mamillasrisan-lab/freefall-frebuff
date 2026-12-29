@@ -46,13 +46,18 @@ def good() -> dict:
         "Component": [
             c(k, v) for k, v in (("cLaunch", "INSTALLFOLDER"), ("cBrain", "INSTALLFOLDER"), ("cLic", "INSTALLFOLDER"))
         ]
-        + [c("cBinBrain", BIN), c("cExe", BIN), c("cPy", PY)],
+        + [c("cBinBrain", BIN), c("cExe", BIN), c("cVosk", BIN), c("cPy", PY)],
         "File": [
             f("fLaunch", "cLaunch", "abcd.cmd|freefall.cmd"),
             f("fBrain", "cBrain", "efgh.cmd|freefall-brain.cmd"),
             f("fLic", "cLic", "LICENSE.txt"),
             f("fBinBrain", "cBinBrain", "ijkl.cmd|freefall-brain.cmd"),
             f("fExe", "cExe", "mnop.exe|freefall-windows.exe"),
+            # Offline voice mode's Vosk speech library and its GCC runtime DLLs.
+            f("fVosk", "cVosk", "libvosk.dll"),
+            f("fGcc", "cVosk", "libgcc_s_seh-1.dll"),
+            f("fCxx", "cVosk", "libstdc++-6.dll"),
+            f("fWinp", "cVosk", "libwinpthread-1.dll"),
             f("fPy", "cPy", "python.exe"),
         ],
         "Shortcut": [
@@ -92,6 +97,7 @@ def test_a_complete_package_passes():
     assert check_msi.problems(good()) == []
     paths = check_msi.install_paths(good())
     assert paths["fPy"] == "brain\\python\\python.exe" and paths["fLaunch"] == "freefall.cmd"
+    assert paths["fVosk"] == "bin\\libvosk.dll" and paths["fWinp"] == "bin\\libwinpthread-1.dll"
 
 
 def test_the_v020_package_fails_on_every_missing_piece():
@@ -114,7 +120,7 @@ def test_the_v020_package_fails_on_every_missing_piece():
         (lambda t: t["File"].pop(0), "no freefall.cmd"),
         # The brain launcher in the top folder only: not found by name on PATH.
         (lambda t: t["File"].pop(3), "no bin\\freefall-brain.cmd"),
-        (lambda t: t["File"].pop(5), "brain\\python\\python.exe"),
+        (lambda t: t["File"].remove(next(r for r in t["File"] if r["File"] == "fPy")), "brain\\python\\python.exe"),
         (lambda t: t["Component"][0].update(Directory_=BIN), "no freefall.cmd"),
         (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]freefall-brain.cmd"), "no Start menu entry"),
         (lambda t: t["Shortcut"][0].update(Directory_="DesktopFolder"), "no Start menu entry"),

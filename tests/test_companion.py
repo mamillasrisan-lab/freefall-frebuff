@@ -105,7 +105,7 @@ def test_insert_dangerous_text_is_blocked_by_the_gate():
             assert data["outcome"] == "block"
             # The app leaves "Inserting" on this error.
             assert (await until(ws, "error", code="insert"))["message"] == "Insert did not run"
-            await asyncio.wait_for(s.job, 3)
+            await asyncio.wait_for(s.job, 30)
             assert not s.acted
 
     asyncio.run(run())
@@ -126,7 +126,7 @@ def test_insert_waits_for_the_user_when_the_gate_asks(monkeypatch):
             q = await until(ws, "confirm.request")
             assert q["summary"] == 'type "Pay the invoice now"'
             await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False)
-            assert "denied" in (await asyncio.wait_for(s.job, 3))[-1]
+            assert "denied" in (await asyncio.wait_for(s.job, 30))[-1]
             await until(ws, "error", code="insert")
             assert not s.acted
 
@@ -161,7 +161,7 @@ def test_only_user_started_tasks_are_marked_for_memory(monkeypatch):
         async with client() as (ws, s):
             await send(ws, "input.text.append", text="summarize this page for me")
             origins = {}
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 while True:
                     event = json.loads(await ws.recv())
                     d = event["data"]
@@ -265,7 +265,7 @@ async def updates_until(ws, title, state):
     """Ack every command and collect task.updated events until the task titled
     `title` reaches `state`."""
     seen = []
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(30):
         while True:
             event = json.loads(await ws.recv())
             d = event["data"]

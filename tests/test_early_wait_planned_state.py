@@ -64,7 +64,7 @@ def test_a_dropped_turns_planned_click_does_not_move_the_focus_the_next_plan_is_
             # A neutral task: no send words for the offline check, so only the
             # focused element decides whether Return asks.
             await send(ws, "input.text.append", text="Tidy up.")
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(30):
                 while True:
                     event = json.loads(await ws.recv())
                     kind, data = event["type"], event["data"]

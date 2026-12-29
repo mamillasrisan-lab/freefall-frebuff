@@ -8,8 +8,8 @@
   - Apps and features lists Freefall (an uninstall entry named Freefall, with
     its version and the uninstall command);
   - the Start menu entry "Freefall" points at freefall.cmd in the install folder;
-  - the installed files are there, and the installed brain imports, with the
-    parts of pywin32 that mcp uses;
+  - the installed files are there (including the Vosk speech DLLs for offline
+    voice mode), and the installed brain imports, with the parts of pywin32 that mcp uses;
   - bin\ is on the machine PATH, and freefall-brain.cmd and freefall-windows.exe
     found by name there are the installed ones;
   - removing it takes away the entry, the Start menu entry, the folder and the
@@ -65,7 +65,7 @@ if ($Entry.Publisher -ne "Freefall") { throw "Apps and features: publisher '$($E
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "bin\libvosk.dll", "bin\libgcc_s_seh-1.dll", "bin\libstdc++-6.dll", "bin\libwinpthread-1.dll", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 

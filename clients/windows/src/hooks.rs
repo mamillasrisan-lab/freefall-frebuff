@@ -27,6 +27,65 @@ pub const WM_XBUTTONDOWN: u32 = 0x020B;
 pub const WM_XBUTTONUP: u32 = 0x020C;
 pub const WM_MOUSEHWHEEL: u32 = 0x020E;
 pub const VK_ESCAPE: u32 = 0x1B;
+pub const VK_SPACE: u32 = 0x20;
+pub const VK_CONTROL: u32 = 0x11;
+pub const VK_MENU: u32 = 0x12;
+pub const VK_LCONTROL: u32 = 0xA2;
+pub const VK_RCONTROL: u32 = 0xA3;
+pub const VK_LMENU: u32 = 0xA4;
+pub const VK_RMENU: u32 = 0xA5;
+
+/// The voice mode shortcut: pause or resume listening.
+pub const VOICE_SHORTCUT: &str = "Ctrl+Alt+Space";
+
+/// Detects `Ctrl+Alt+Space` in the low-level keyboard hook, pure. One `true`
+/// per press of Space while Ctrl and Alt are held; auto-repeat and the
+/// agent's own tagged input never trigger it.
+#[derive(Debug, Default)]
+pub struct VoiceHotkey {
+    ctrl: bool,
+    alt: bool,
+    space_down: bool,
+}
+
+impl VoiceHotkey {
+    pub const fn new() -> Self {
+        VoiceHotkey {
+            ctrl: false,
+            alt: false,
+            space_down: false,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = VoiceHotkey::new();
+    }
+
+    /// Feed one keyboard hook event (wparam, virtual key, dwExtraInfo).
+    pub fn feed(&mut self, wparam: u32, vk: u32, extra: usize) -> bool {
+        if extra as i64 == freefall_client_core::safety::EVENT_TAG {
+            return false;
+        }
+        let down = matches!(wparam, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let up = matches!(wparam, WM_KEYUP | WM_SYSKEYUP);
+        if !down && !up {
+            return false;
+        }
+        match vk {
+            VK_CONTROL | VK_LCONTROL | VK_RCONTROL => self.ctrl = down,
+            VK_MENU | VK_LMENU | VK_RMENU => self.alt = down,
+            VK_SPACE if down => {
+                if self.ctrl && self.alt && !self.space_down {
+                    self.space_down = true;
+                    return true;
+                }
+            }
+            VK_SPACE => self.space_down = false,
+            _ => {}
+        }
+        false
+    }
+}
 
 /// What a GetMessageW return value means for a message loop: a message to
 /// dispatch (non-zero), WM_QUIT (0), or an error (-1). Treating -1 as a
@@ -148,6 +207,50 @@ mod tests {
         assert_eq!(mouse(WM_MOUSEHWHEEL, 0, 0.0).unwrap().kind, UserEventKind::Scroll);
         assert!(mouse(0x0999, 0, 0.0).is_none());
         assert!(keyboard(0x0999, VK_ESCAPE, 0, 0.0).is_none());
+    }
+
+    #[test]
+    fn ctrl_alt_space_toggles_once_per_press_and_ignores_agent_input() {
+        let mut h = VoiceHotkey::new();
+        let key = |h: &mut VoiceHotkey, wparam, vk, extra| h.feed(wparam, vk, extra);
+        assert!(!key(&mut h, WM_KEYDOWN, VK_SPACE, 0), "Space alone does nothing");
+        key(&mut h, WM_KEYUP, VK_SPACE, 0);
+        assert!(!key(&mut h, WM_SYSKEYDOWN, VK_MENU, 0), "Alt alone does nothing");
+        assert!(
+            !key(&mut h, WM_SYSKEYDOWN, VK_SPACE, 0),
+            "Alt+Space alone is not the shortcut"
+        );
+        key(&mut h, WM_SYSKEYUP, VK_SPACE, 0);
+        key(&mut h, WM_SYSKEYUP, VK_MENU, 0);
+        assert!(!key(&mut h, WM_KEYDOWN, VK_LCONTROL, 0), "Ctrl alone does nothing");
+        assert!(!key(&mut h, WM_KEYDOWN, VK_SPACE, 0), "Ctrl+Space is not the shortcut");
+        key(&mut h, WM_KEYUP, VK_SPACE, 0);
+        key(&mut h, WM_SYSKEYDOWN, VK_MENU, 0);
+        // Alt+Space arrives as WM_SYSKEYDOWN: it still toggles.
+        assert!(key(&mut h, WM_SYSKEYDOWN, VK_SPACE, 0), "Ctrl+Alt+Space toggles");
+        assert!(
+            !key(&mut h, WM_SYSKEYDOWN, VK_SPACE, 0),
+            "auto-repeat does not toggle again"
+        );
+        key(&mut h, WM_SYSKEYUP, VK_SPACE, 0);
+        assert!(key(&mut h, WM_KEYDOWN, VK_SPACE, 0), "a second press toggles again");
+        key(&mut h, WM_KEYUP, VK_SPACE, 0);
+        // The agent's own tagged keys never toggle voice mode.
+        assert!(!key(&mut h, WM_KEYDOWN, VK_SPACE, EXTRA_INFO));
+        // Releasing Alt ends the chord.
+        key(&mut h, WM_SYSKEYUP, VK_MENU, 0);
+        key(&mut h, WM_KEYUP, VK_LCONTROL, 0);
+        key(&mut h, WM_KEYDOWN, VK_LCONTROL, 0);
+        assert!(!key(&mut h, WM_KEYDOWN, VK_SPACE, 0), "Alt is up");
+        // Right-side modifiers work too.
+        key(&mut h, WM_KEYUP, VK_SPACE, 0);
+        key(&mut h, WM_SYSKEYDOWN, VK_RMENU, 0);
+        key(&mut h, WM_KEYUP, VK_LCONTROL, 0);
+        key(&mut h, WM_KEYDOWN, VK_RCONTROL, 0);
+        assert!(key(&mut h, WM_KEYDOWN, VK_SPACE, 0));
+        h.reset();
+        key(&mut h, WM_KEYUP, VK_SPACE, 0);
+        assert!(!key(&mut h, WM_KEYDOWN, VK_SPACE, 0), "reset forgets held modifiers");
     }
 
     #[test]

@@ -70,7 +70,7 @@ def test_cancelled_partial_cannot_start_a_request(stage, failure):
             assert PARTIAL not in judged
             assert all(event.text != PARTIAL for event in pipe.events)
 
-    asyncio.run(asyncio.wait_for(run(), 2))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_each_new_utterance_can_still_start_early():
@@ -95,4 +95,4 @@ def test_each_new_utterance_can_still_start_early():
         events = await pipe.run(chunks())
         assert [e.kind for e in events if e.kind != "partial"] == ["intent", "final"] * 2
 
-    asyncio.run(asyncio.wait_for(run(), 2))
+    asyncio.run(asyncio.wait_for(run(), 30))

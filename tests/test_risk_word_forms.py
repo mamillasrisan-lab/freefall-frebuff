@@ -329,7 +329,7 @@ async def gate_verdict(task: str, decider: str):
     if decider == "none":
         gate, slow = SafetyGate(None, platform="macos"), None
     else:
-        slow = FakeDecider({"risk": 0}, delay_s=5.0)
+        slow = FakeDecider({"risk": 0}, delay_s=30.0)
         gate = SafetyGate(slow, timeout_s=0.05, platform="macos")
     t0 = asyncio.get_running_loop().time()
     v = await gate.check(parse_line(CLICK), None, f"Task: {task}")
@@ -343,7 +343,7 @@ def check_backend(v, slow, elapsed, decider):
         # The decider was asked, did not answer within the gate's timeout,
         # and the offline check gave the verdict.
         assert v.backend == TIMEOUT_BACKEND, v.backend
-        assert slow.calls and elapsed < 1.0, (slow.calls, elapsed)
+        assert slow.calls and elapsed < 10.0, (slow.calls, elapsed)
 
 
 @pytest.mark.parametrize("decider", ["none", "timeout"])

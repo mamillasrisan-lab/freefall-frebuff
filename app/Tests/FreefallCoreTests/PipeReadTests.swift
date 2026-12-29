@@ -100,10 +100,16 @@ import Testing
             Thread.sleep(forTimeInterval: 0.05)
             r.readabilityHandler = nil
             while case .data(let d) = PipeRead.next(r) { stolen.append(d) }
-            Thread.sleep(forTimeInterval: 0.05)  // a handler call already running finishes
-            lock.lock()
-            #expect(got.count + stolen.count == payload.count * 20)
-            lock.unlock()
+            // A handler call already running on its own queue finishes in its
+            // own time: wait for its bytes (30 s is only a hang guard).
+            let end = Date().addingTimeInterval(30)
+            var total = 0
+            while true {
+                lock.lock(); total = got.count + stolen.count; lock.unlock()
+                if total == payload.count * 20 || Date() >= end { break }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            #expect(total == payload.count * 20, "got \(total) of \(payload.count * 20) bytes")
             try r.close()
         }
     }

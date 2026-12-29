@@ -134,7 +134,7 @@ def test_a_windows_session_plans_ctrl_end_to_end(monkeypatch):
                 s = next(iter(hub.sessions))
                 await s.ring.wait_first()
                 await send(ws, "input.text.append", text="zoom in")
-                async with asyncio.timeout(5):
+                async with asyncio.timeout(30):
                     while True:
                         event = json.loads(await ws.recv())
                         if event["type"] == "computer.commands":

@@ -625,20 +625,28 @@ def make_codex_stub(folder: Path) -> tuple[Path, Path]:
     """A `codex` executable that is tests/codex_stub.py (no model, no network),
     and the settings file it loads. Freefall gives Codex a trimmed
     environment, so the settings travel in that file. BENCH_CODEX_START_MS
-    delays `app-server` before it answers: a cold start of that length."""
+    delays `app-server` before it answers: a cold start of that length. On
+    Windows it is npm's `codex.cmd`, which runs the same Python launcher."""
     folder.mkdir(parents=True, exist_ok=True)
     settings = folder / "settings.json"
     settings.write_text("{}")
-    exe = folder / "codex"
-    exe.write_text(
-        f"#!{sys.executable}\nimport json, os, runpy, sys, time\n"
+    body = (
+        "import json, os, runpy, sys, time\n"
         f"os.environ.update(json.load(open({str(settings)!r}, encoding='utf-8')))\n"
         "if sys.argv[1:2] == ['app-server']:\n"
         "    time.sleep(float(os.environ.get('BENCH_CODEX_START_MS') or 0) / 1000)\n"
-        f"runpy.run_path({str(ROOT / 'tests' / 'codex_stub.py')!r}, run_name='__main__')\n",
-        encoding="utf-8",
+        f"runpy.run_path({str(ROOT / 'tests' / 'codex_stub.py')!r}, run_name='__main__')\n"
     )
-    exe.chmod(0o755)
+    if sys.platform == "win32":
+        # npm's `codex.cmd`: cmd.exe runs the same Python launcher.
+        launcher = folder / "codex.py"
+        launcher.write_text(body, encoding="utf-8")
+        exe = folder / "codex.cmd"
+        exe.write_text(f'@echo off\r\n"{sys.executable}" "{launcher}" %*\r\n', encoding="utf-8", newline="")
+    else:
+        exe = folder / "codex"
+        exe.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+        exe.chmod(0o755)
     return exe, settings
 
 
@@ -1015,8 +1023,11 @@ async def _run_all(args) -> dict:
     }
     codex_settings = None
     if args.planner == "codex-stub":
-        exe, codex_settings = make_codex_stub(scratch / "codex-stub")
-        overrides.update(provider="chatgpt:", codex_bin=str(exe), data_dir=str(scratch / "codex-stub" / "data"))
+        # Inside the bench profile (isolate() sets HOME/USERPROFILE to scratch/h):
+        # Windows trusts a Codex CLI only inside the user's profile.
+        stub_dir = scratch / "h" / "codex-stub"
+        exe, codex_settings = make_codex_stub(stub_dir)
+        overrides.update(provider="chatgpt:", codex_bin=str(exe), data_dir=str(stub_dir / "data"))
     cfg = load_config(str(empty_config), overrides)  # only this empty file: no user or project config
     cfg.log_sessions = True
     hub = Hub(cfg)

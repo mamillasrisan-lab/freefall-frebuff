@@ -71,7 +71,7 @@ async def _send(ws, kind, **data):
     await ws.send(json.dumps(dict(type=kind, data=data)))
 
 
-async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[FakeMac, Outcome]:
+async def run_case(case: Case, monkeypatch, timeout: float = 30.0) -> tuple[FakeMac, Outcome]:
     as_brain_host(monkeypatch, "macos")
     model = StubModel(case.model)
     monkeypatch.setattr("freefall.server.session.get_provider", lambda *a, **k: model)
@@ -108,7 +108,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                 **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[0, 0])],
             )
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 while not hub.sessions:
                     await asyncio.sleep(0.01)
             await show(ws)
@@ -167,7 +167,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                 await asyncio.wait_for(loop(), timeout)
             except TimeoutError:
                 raise AssertionError(f"{case.id} did not finish in {timeout} s; events {seen[-30:]}") from None
-            await asyncio.wait_for(s.job, 1)
+            await asyncio.wait_for(s.job, 30)
     return mac, Outcome(state=state, errors=tuple(errors), model_turns=model.calls, confirmations=tuple(asked))
 
 

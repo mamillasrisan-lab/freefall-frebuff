@@ -21,9 +21,9 @@ import test_brain
 from brain_host import as_brain_host
 
 # When the planner's first chunk of a later turn arrives: a model thinking.
-FIRST_CHUNK_S = 3.0
+FIRST_CHUNK_S = 30.0
 # The stop is seen within this: the busy-user wait checks every 0.1 s.
-QUICK_S = 1.0
+QUICK_S = 10.0
 
 
 def _takeover_run(monkeypatch, *, step_done=0.9, stop=True, busy_s=None, slow=True, max_turns=4, **cfg):

@@ -127,7 +127,7 @@ def test_spoken_find_runs_with_no_model_and_through_the_gate(monkeypatch):
             assert c["line"] == "press cmd+f" and c["mode"] == "background"
             await ack(ws, c)
             assert (await until(ws, "task.updated", state="done"))["title"] == "Open the find bar."
-            await asyncio.wait_for(s.job, 1)
+            await asyncio.wait_for(s.job, 30)
 
     asyncio.run(run())
     assert net.calls == []
@@ -148,7 +148,7 @@ def test_a_denied_shortcut_posts_nothing(monkeypatch):
             assert (await until(ws, "computer.safety.finished"))["outcome"] == "block"
             err = await until(ws, "error", code="instant")
             assert "did not run" in err["message"]
-            await asyncio.wait_for(s.job, 1)
+            await asyncio.wait_for(s.job, 30)
             assert not s.acted
 
     asyncio.run(run())

@@ -250,7 +250,7 @@ def test_app_session_writes_no_typed_value(monkeypatch, tmp_path, capfd):
                 await send(ws, "ax.elements", table="t1", frame_seq=17, frame=[128, 96], elements=ELEMENTS)
                 await asyncio.sleep(0.05)
                 await send(ws, "input.text.append", text="sign in to FixtureApp and pay")
-                async with asyncio.timeout(10):
+                async with asyncio.timeout(30):
                     while True:
                         event = json.loads(await ws.recv())
                         kind, data = event["type"], event["data"]

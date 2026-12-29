@@ -76,7 +76,7 @@ async def run_task(ws, until_state=("done", "stopped"), on_commands=None):
     """Every (type, data) until the task ends; acks each command (dry run)."""
     await send(ws, "input.text.append", text="What does the label say?")
     seen = []
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(30):
         while True:
             kind, data = await recv(ws)
             seen.append((kind, data))
@@ -222,7 +222,7 @@ def test_a_stop_while_the_line_streams_takes_its_words_back(monkeypatch):
         async with client() as (ws, s):
             await send(ws, "input.text.append", text="Clean up")
             got = []
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 while not any(k == "say.partial" for k, _ in got):
                     got.append(await recv(ws))
                 await send(ws, "computer.input.nack", scope="escape", cmd_ids=[], released=[])

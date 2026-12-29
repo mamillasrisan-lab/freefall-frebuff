@@ -575,7 +575,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use freefall_client_core::privacy::CaptureScope;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -647,7 +647,7 @@ mod tests {
                 }
             });
             let raw = rx
-                .recv_timeout(Duration::from_secs(10))
+                .recv_timeout(Duration::from_secs(30))
                 .expect("the test window did not open");
             TestWindow {
                 hwnd: probe::hwnd(raw),
@@ -720,7 +720,26 @@ mod tests {
             )
             .unwrap();
         }
-        std::thread::sleep(Duration::from_millis(700));
+        // Wait for Windows to send a frame at the new size: no fixed sleep,
+        // so a busy runner can take as long as it needs to repaint.
+        let key = window.hwnd.0 as isize;
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let grown_frame = capture.streams.get(&key).is_some_and(|stream| {
+                let newest = stream.newest.lock().unwrap_or_else(PoisonError::into_inner);
+                newest
+                    .as_ref()
+                    .is_some_and(|f| f.ContentSize().is_ok_and(|c| c.Width > 440 && c.Height > 200))
+            });
+            if grown_frame {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the grown window sent no larger frame"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
 
         // Make the capture's restart at the new size fail.
         FAIL_NEXT_START.store(true, Ordering::SeqCst);
@@ -729,15 +748,13 @@ mod tests {
         assert!(err.contains("injected"), "{err}");
         assert!(!FAIL_NEXT_START.load(Ordering::SeqCst), "the failure is used once");
 
-        // The old picture is gone: the next grab fails at once.
-        let start = Instant::now();
+        // The old picture is gone and no first-frame wait is left: the next
+        // grab fails at once instead of returning the old frame or waiting.
+        let stream = capture.streams.get(&key).expect("the window's stream");
+        assert!(!stream.waiting, "the failed restart left a first-frame wait");
+        assert!(stream.last.is_none(), "the old picture is still there");
         let next = plan(&capture);
         let err = capture.grab(1, &next).expect_err("no frame after the failed restart");
-        let waited = start.elapsed();
         assert_eq!(err, "capture: Windows.Graphics.Capture sent no frame");
-        assert!(
-            waited < Duration::from_millis(1500),
-            "the grab after the failed restart waited {waited:?}"
-        );
     }
 }

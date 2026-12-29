@@ -70,7 +70,9 @@ struct ProviderSwitchConsentTests {
     @Test func theRealStopGoesOnToTheQuestion() async throws {
         let (s, calls) = localUser(realStop: true)
         pick("Anthropic", s)
-        for _ in 0..<400 where calls.disclosures == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        // A guard against a hang only: the stop works off the main thread.
+        let end = Date().addingTimeInterval(30)
+        while calls.disclosures == 0 && Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(calls.disclosures == 1 && s.needsDisclosure && calls.specs.isEmpty)
     }
 

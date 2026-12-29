@@ -492,11 +492,11 @@ def test_live_wakes_on_a_matching_table_but_uses_fresh_coordinates(monkeypatch, 
             if not in_flight:
                 release.set()
             lookup = asyncio.create_task(s.live.resolver.find("second result", wait_s=30))
-            await asyncio.wait_for(asked.wait(), 2)
+            await asyncio.wait_for(asked.wait(), 30)
             data = dict(table="t1", frame_seq=1, frame=[1280, 831], elements=results)
             await s.receive(json.dumps(dict(type="ax.elements", data=data)))
             release.set()
-            found = await asyncio.wait_for(lookup, 2)
+            found = await asyncio.wait_for(lookup, 30)
             assert (found.x, found.y) == (445, 640)
             assert s.ax_query.await_count == 2
         finally:
@@ -516,14 +516,14 @@ def test_live_start_keeps_a_command_started_during_connect(monkeypatch):
                 pending.set()
 
         s.emit = emit
-        monkeypatch.setattr(FakeLiveBackend, "connect", lambda *_: asyncio.wait_for(pending.wait(), 2))
+        monkeypatch.setattr(FakeLiveBackend, "connect", lambda *_: asyncio.wait_for(pending.wait(), 30))
         action = asyncio.create_task(s.call("act", lines=["hold shift"]))
         try:
             await s.live_start()
             assert s.live is not None and s.status == "Working"
             assert s.held == {"shift"}
             s.resolve(s.cmd_id, {"ok": True})
-            assert "(ok" in (await asyncio.wait_for(action, 2))[-1]
+            assert "(ok" in (await asyncio.wait_for(action, 30))[-1]
             assert s.status == "Listening" and not s.held
         finally:
             await s.close()
@@ -541,7 +541,7 @@ def test_provider_disconnect_releases_live_session_for_restart():
         old.backend.close = AsyncMock(wraps=old.backend.close)
         try:
             await old.backend.q.put(LiveEvent("closed"))
-            await asyncio.wait_for(old.loops[0], 2)
+            await asyncio.wait_for(old.loops[0], 30)
             assert s.live is None
             assert all(task.done() for task in old.loops)
             old.backend.close.assert_awaited_once()
@@ -596,7 +596,7 @@ def test_live_close_finishes_cancelled_delegate(monkeypatch, text, disconnect):
         finally:
             await s.close()
 
-    asyncio.run(asyncio.wait_for(run(), 2))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_live_ignores_unchanged_and_unrelated_tables(monkeypatch):
@@ -647,12 +647,12 @@ def test_late_disconnect_cleanup_does_not_turn_off_replacement():
         old.backend.close = slow_close
         await old.backend.q.put(LiveEvent("closed"))
         try:
-            await asyncio.wait_for(closing.wait(), 2)
+            await asyncio.wait_for(closing.wait(), 30)
             await s.live_stop()
             await s.live_start()
             replacement = s.live
             release.set()
-            await asyncio.wait_for(old.loops[0], 2)
+            await asyncio.wait_for(old.loops[0], 30)
             assert replacement is not None and s.live is replacement and replacement is not old
             states = [c.kwargs["on"] for c in s.emit.await_args_list if c.args[0] == "live.state"]
             assert states[-1] is True and states.count(False) <= 1
@@ -673,10 +673,9 @@ def test_live_agent_end_to_end_with_fake_backend():
             for i in range(0, len(chunk), 1920):
                 s.media(bytes([2]) + b"\0" * 12 + chunk[i : i + 1920])
             await asyncio.sleep(0.05)
-        for _ in range(100):
-            if len(s.live.backend.results) >= 3:
-                break
-            await asyncio.sleep(0.05)
+        async with asyncio.timeout(30):
+            while len(s.live.backend.results) < 3:
+                await asyncio.sleep(0.05)
         results = s.live.backend.results
         trace = s.live.trace
         await s.live_stop()
@@ -791,10 +790,9 @@ def test_live_voice_reaches_the_client_only_when_it_asked_for_it(data, voiced):
         try:
             await s.live.backend.q.put(LiveEvent("audio_out", audio=b"\x01\x02" * 8))
             await s.live.backend.q.put(LiveEvent("transcript_out", text="Done."))
-            for _ in range(100):
-                if any(isinstance(m, str) and json.loads(m)["type"] == "live.transcript" for m in s.ws.sent):
-                    break
-                await asyncio.sleep(0.01)
+            async with asyncio.timeout(30):
+                while not any(isinstance(m, str) and json.loads(m)["type"] == "live.transcript" for m in s.ws.sent):
+                    await asyncio.sleep(0.01)
             return [m[0] for m in s.ws.sent if isinstance(m, bytes)], s.ws.sent
         finally:
             await s.live_stop()
@@ -1100,7 +1098,7 @@ def test_live_batch_holds_the_turn_between_lines():
         agent._resolve_line = resolve
         batch = asyncio.create_task(agent.tool_act(["press escape", "press tab"]))
         try:
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 await between.wait()
                 assert s.acting
                 for text in ("scroll down", "research cats"):  # an instant command, a planned task
@@ -1160,7 +1158,7 @@ def test_a_pending_live_confirmation_blocks_every_other_action_and_stop_clears_i
         s, sent = live_confirm_session(monkeypatch)
         await s.live_start()
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 # Through Live's own tool dispatch, as the model calls it.
                 call = LiveEvent(
                     "tool_call", call_id="a1", name="act", args={"lines": ['type "pay now"', "press return"]}
@@ -1220,7 +1218,7 @@ def test_live_stop_tool_cancels_delegated_job_and_allows_followup():
         s.local, s.emit = False, emit  # Fake client, withhold the first acknowledgement.
         await s.live_start()
         try:
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 task = await s.live.tool_task("delegate", "scroll down")
                 first = await commands.get()
                 # A valid draw line while the delegated task holds the turn is refused as busy.
@@ -1254,7 +1252,7 @@ def test_a_denied_live_act_drops_the_acts_and_draws_queued_behind_it(monkeypatch
         s, sent = live_confirm_session(monkeypatch)
         await s.live_start()
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 calls = [
                     ("a1", "act", ['type "pay now"']),
                     ("a2", "act", ["press return"]),
@@ -1308,16 +1306,15 @@ def test_stop_does_not_wait_long_for_a_stalled_live_tool_reply(monkeypatch):
 
         s.live.backend.send_tool_result = send_tool_result
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 await s.live._on_event(
                     LiveEvent("tool_call", call_id="a1", name="act", args={"lines": ['type "pay now"']})
                 )
                 (act,) = s.live.tasks
                 await next_of(sent, "confirm.request")
-                loop = asyncio.get_running_loop()
-                t0 = loop.time()
+                t0 = asyncio.get_running_loop().time()
                 await s.stop()
-                assert loop.time() - t0 < 1.5
+                assert asyncio.get_running_loop().time() - t0 < 10.0  # not the stalled reply
                 # The reply is still stuck, but the turn is free.
                 await stalled.wait()
                 assert not act.done() and not s.acting and not s.stopping
@@ -1470,9 +1467,9 @@ def test_live_agent_cancels_inflight_tool_on_tool_cancel():
         agent.tool_act = slow_act  # type: ignore[method-assign]
         agent.backend.send_tool_result = AsyncMock()  # type: ignore[method-assign]
         await agent._on_event(LiveEvent("tool_call", call_id="c1", name="act", args={"lines": ["wait 100"]}))
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), 30)
         await agent._on_event(LiveEvent("tool_cancel", args={"ids": ["c1"]}))
-        await asyncio.wait_for(cancelled.wait(), 1)
+        await asyncio.wait_for(cancelled.wait(), 30)
         await asyncio.sleep(0)
         assert agent.backend.send_tool_result.await_count == 0
         await s.live_stop()

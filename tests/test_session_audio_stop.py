@@ -65,4 +65,4 @@ def test_stop_cancels_the_planner_before_waiting_for_speech_cleanup(monkeypatch,
             settled.set()
             await session.close()
 
-    asyncio.run(asyncio.wait_for(run(), 3))
+    asyncio.run(asyncio.wait_for(run(), 30))

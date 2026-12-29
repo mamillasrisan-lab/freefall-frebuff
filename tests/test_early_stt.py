@@ -24,6 +24,13 @@ def quiet(ms, rate=RATE):
     return b"\x00\x00" * (rate * ms // 1000)
 
 
+async def wait_early_done(s):
+    """Wait for the early transcription task to finish (no wall-clock window)."""
+    async with asyncio.timeout(30):
+        while s.early is None or not s.early._task.done():
+            await asyncio.sleep(0.005)
+
+
 def tone(ms, dbfs, rate=RATE, hz=200):
     # A sine whose RMS is `dbfs` (200 Hz: whole periods in every 30 ms window).
     amp = 32768 * 10 ** (dbfs / 20) * math.sqrt(2)
@@ -210,7 +217,7 @@ def test_push_to_talk_is_transcribed_once_when_the_release_comes_after_a_pause(m
                 for i in range(0, len(chunk), 960):
                     await ws.send(HEADER.pack(2, 0, seq) + chunk[i : i + 960])
                     seq += 1
-            await asyncio.sleep(0.1)  # the early run finishes before the keys are released
+            await wait_early_done(s)  # the early run finishes before the keys are released
             await send(ws, "input.audio.end")
             await until(ws, "task.updated", title="search for jev")
 
@@ -297,7 +304,7 @@ def test_nothing_is_planned_or_run_before_push_to_talk_is_released(monkeypatch):
                 for i in range(0, len(chunk), 960):
                     await ws.send(HEADER.pack(2, 0, seq) + chunk[i : i + 960])
                     seq += 1
-            await asyncio.sleep(0.2)  # the early transcript is long done
+            await wait_early_done(s)  # the early transcript is long done
             seen = []
             while True:
                 try:
@@ -328,7 +335,7 @@ def test_a_dropped_recording_never_uses_its_early_transcript(monkeypatch):
                 for i in range(0, len(chunk), 960):
                     await ws.send(HEADER.pack(2, 0, seq) + chunk[i : i + 960])
                     seq += 1
-            await asyncio.sleep(0.1)
+            await wait_early_done(s)
             await s.stop()  # Esc while the keys are held: the recording is dropped
             assert s.early is None and not s.audio
             await send(ws, "input.audio.end")
@@ -366,7 +373,7 @@ def test_a_short_final_word_after_the_pause_rejects_the_stale_early_transcript()
         for chunk in (voiced(600), quiet(300)):
             audio.extend(chunk)
             early.feed(chunk, audio)
-        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=30)
         assert stt.calls == [43200]
         for chunk in (quiet(10), voiced(15)):
             audio.extend(chunk)

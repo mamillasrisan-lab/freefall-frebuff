@@ -87,7 +87,7 @@ async def replay(
             await send(ws, "client.state", **state, ax_focus=focus)
         await asyncio.sleep(0.05)
         await send(ws, "input.text.append", text=task)
-        async with asyncio.timeout(8):
+        async with asyncio.timeout(30):
             while True:
                 event = json.loads(await ws.recv())
                 kind, data = event["type"], event["data"]

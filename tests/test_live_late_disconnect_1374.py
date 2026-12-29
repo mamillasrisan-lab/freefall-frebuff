@@ -35,7 +35,7 @@ async def closing_old(s):
 
     old.backend.close = slow_close
     await old.backend.q.put(LiveEvent("closed"))
-    await asyncio.wait_for(closing.wait(), 2)
+    await asyncio.wait_for(closing.wait(), 30)
     return old, release
 
 
@@ -45,7 +45,7 @@ def test_without_a_retry_the_disconnect_is_still_reported():
         s.emit = AsyncMock()
         old, release = await closing_old(s)
         release.set()
-        await asyncio.wait_for(old.loops[0], 2)
+        await asyncio.wait_for(old.loops[0], 30)
         return states(s)
 
     out = asyncio.run(run())
@@ -62,7 +62,7 @@ def test_a_retry_that_stopped_normally_gets_no_old_error():
             await s.live_stop()  # the user turns it off normally
             before = len(states(s))
             release.set()
-            await asyncio.wait_for(old.loops[0], 2)
+            await asyncio.wait_for(old.loops[0], 30)
             return states(s), before
         finally:
             release.set()
@@ -88,7 +88,7 @@ def test_a_refused_retry_keeps_its_own_error_last(monkeypatch):
                 await s.live_start()
             before = len(states(s))
             release.set()
-            await asyncio.wait_for(old.loops[0], 2)
+            await asyncio.wait_for(old.loops[0], 30)
             return states(s), before
         finally:
             release.set()

@@ -20,7 +20,7 @@ def test_default_wait_wakes_on_push_without_a_poll_timer(monkeypatch):
         reader = asyncio.create_task(ring.wait_first(60))
         asyncio.get_running_loop().call_soon(ring.push, frame)
         # A final scan at the reader's own deadline would mask a missed wakeup.
-        assert await asyncio.wait_for(reader, 5) is frame
+        assert await asyncio.wait_for(reader, 30) is frame
         assert await ring.wait_first(0) is frame
 
     monkeypatch.setattr(asyncio, "sleep", no_poll)
@@ -41,11 +41,11 @@ def test_capture_thread_wakes_readers_and_each_rechecks_its_predicate():
         await asyncio.sleep(0)
         with ThreadPoolExecutor(max_workers=1) as worker:
             heartbeat = worker.submit(ring.push, Frame(b"", 1, 1, 1, changed=False))
-            assert await asyncio.wait_for(first, 5) is heartbeat.result()
-            await asyncio.wait_for(seen.wait(), 5)
+            assert await asyncio.wait_for(first, 30) is heartbeat.result()
+            await asyncio.wait_for(seen.wait(), 30)
             assert not change.done()
             new = worker.submit(ring.push, Frame(b"", 1, 1, 2))
-            assert await asyncio.wait_for(change, 5) is new.result()
+            assert await asyncio.wait_for(change, 30) is new.result()
         assert ring.changes == 1
 
     asyncio.run(run())
@@ -70,7 +70,7 @@ def test_cancel_and_timeout_detach_waiters(monkeypatch):
 
 def test_push_wakes_waiters_on_separate_event_loops():
     ring = FrameRing()
-    ready = threading.Barrier(3, timeout=5)
+    ready = threading.Barrier(3, timeout=30)
 
     async def read():
         # The callback runs once wait_first has yielded to its event loop.
@@ -90,7 +90,7 @@ def test_explicit_poll_rechecks_a_predicate_that_changes_without_a_push():
         frame = ring.push(Frame(b"", 1, 1, 1))
         ready = asyncio.Event()
         asyncio.get_running_loop().call_soon(ready.set)
-        assert await ring.wait_for(lambda _: ready.is_set(), timeout=1, poll=0.001) is frame
+        assert await ring.wait_for(lambda _: ready.is_set(), timeout=30, poll=0.001) is frame
 
     asyncio.run(run())
 
@@ -113,7 +113,7 @@ def test_notify_wakes_a_reader_whose_frame_changed_in_place(monkeypatch):
         assert not reader.done()
         frame.meta["captured"] = 2.0
         ring.notify()
-        assert await asyncio.wait_for(reader, 5) is frame
+        assert await asyncio.wait_for(reader, 30) is frame
 
     monkeypatch.setattr(asyncio, "sleep", no_poll)
     asyncio.run(run())

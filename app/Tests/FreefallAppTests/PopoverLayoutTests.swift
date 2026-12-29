@@ -37,8 +37,11 @@ import Testing
     }
 
     // SwiftUI reports the measured activity height on a later layout pass.
+    // The deadline is only a guard against a hang: a stalled runner delays
+    // the pass, not the result.
     func settle(overflow: Bool) async throws -> CGSize {
-        for _ in 0..<200 {
+        let end = Date().addingTimeInterval(30)
+        while Date() < end {
             host.view.layoutSubtreeIfNeeded()
             let size = host.sizeThatFits(in: CGSize(width: 360, height: limit))
             if let scroll = scrollView(in: host.view), let doc = scroll.documentView,

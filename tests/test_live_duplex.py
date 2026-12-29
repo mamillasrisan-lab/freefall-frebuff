@@ -148,7 +148,9 @@ def test_silence_keeps_the_audio_stream_unbroken():
         sock = FakeSocket()
         b, _ = backend(sock)
         await b.connect("", TOOLS)
-        await asyncio.sleep(0.35)
+        async with asyncio.timeout(30):
+            while sum(e["event_type"] == "input.audio.append" for e in sock.sent) < 2:
+                await asyncio.sleep(0.01)
         keep = [e for e in sock.sent if e["event_type"] == "input.audio.append"]
         assert len(keep) >= 2
         assert base64.b64decode(keep[0]["data"]) == bytes(3200)  # 100 ms of zero PCM at 16 kHz
@@ -519,7 +521,7 @@ def test_duplex_talking_over_a_running_tool_call_stops_it():
         try:
             act = {"lines": ['click @"Safari"', 'click @"Address bar"']}
             _push(sock, {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": act})
-            await asyncio.wait_for(started.wait(), 1)
+            await asyncio.wait_for(started.wait(), 30)
             _push(sock, USER_TALKS)
             await _settle()
             # Stopped inside its first line: the second never ran, and the model is told why.
@@ -567,7 +569,7 @@ def test_duplex_spoken_stop_stops_the_work_and_refuses_late_tool_calls():
                 {"event_type": "output.transcript.start", "transcript_id": "u3", "source": "user"},
                 {"event_type": "function_call", "call_id": "c2", "name": "act", "arguments": {"lines": ["press tab"]}},
             )
-            await asyncio.wait_for(started.wait(), 1)
+            await asyncio.wait_for(started.wait(), 30)
             assert ran == [["press tab"]]
         finally:
             await agent.close()

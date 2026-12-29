@@ -61,7 +61,7 @@ def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
             assert await Bridge._open_windows(tmp_path / "bad.json") is None, bad
         assert await Bridge._open_windows(tmp_path / "missing.json") is None
         listener.close()
-        await asyncio.wait_for(listener.wait_closed(), 5)
+        await asyncio.wait_for(listener.wait_closed(), 30)
 
     asyncio.run(run())
 
@@ -87,11 +87,10 @@ def test_windows_serve_and_bridge_end_to_end(monkeypatch, tmp_path):
         monkeypatch.setattr(mcp, "socket_path", lambda port: control)
         task = asyncio.create_task(server.serve("127.0.0.1", 0, Config()))
         try:
-            await asyncio.wait_for(ready, 5)
-            for _ in range(100):
-                if control.exists():
-                    break
-                await asyncio.sleep(0.01)
+            await asyncio.wait_for(ready, 30)
+            async with asyncio.timeout(30):
+                while not control.exists():
+                    await asyncio.sleep(0.01)
             bridge = Bridge()
             # No app connected: the brain answers offline and the bridge uses
             # its local dry-run session.

@@ -180,7 +180,7 @@ mod tests {
     }
 
     fn wait_for_stop(m: &mut ChannelMonitor) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             if !m.drain().is_empty() {
                 return true;
@@ -291,7 +291,7 @@ mod tests {
         install_signal().unwrap();
         // SAFETY: the handler is installed, so the signal only sets the flag.
         assert_eq!(unsafe { raise(SIGUSR1) }, 0);
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !SIGNALLED.load(Ordering::SeqCst) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }

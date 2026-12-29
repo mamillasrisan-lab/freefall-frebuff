@@ -66,13 +66,13 @@ fn the_brain_plans_ctrl_for_the_windows_client() {
     let (backends, h) = fakes::backends(None);
     let cfg = ClientConfig::new(freefall_windows::CLIENT_NAME);
     assert_eq!(cfg.platform.as_deref(), Some("windows"));
-    let t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+    let t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
     let mut c = Client::new(cfg, t, backends);
-    c.start(Duration::from_secs(5)).unwrap();
+    c.start(Duration::from_secs(30)).unwrap();
     c.capture_once().unwrap();
     // An instant command: planned without any model.
     c.send_text("zoom in").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while c.results.is_empty() {
         assert!(Instant::now() < deadline, "no command: {:?}", c.log);
         if let Some(BrainEvent::TaskUpdated(t)) = c.pump(Duration::from_millis(100)).unwrap()

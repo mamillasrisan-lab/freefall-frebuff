@@ -158,7 +158,7 @@ def test_resolver_retries_when_a_changed_frame_arrives(monkeypatch):
         await waiting_for_a_frame()
         assert query.await_count == 2 and not lookup.done()
         ring.push(Frame(screen(3), 64, 40, 0.3))
-        found = await asyncio.wait_for(lookup, 1)
+        found = await asyncio.wait_for(lookup, 30)
         assert found is not None and found.via == "ax" and query.await_count == 3
 
     asyncio.run(run())

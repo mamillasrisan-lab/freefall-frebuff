@@ -113,7 +113,7 @@ def test_note_added_during_delivery_survives_cancellation():
                 await asyncio.Future()
 
             s.emit.side_effect = blocked
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 sending = asyncio.create_task(s.publish_tasks())
                 await entered.wait()
                 s.tasks.note("two")

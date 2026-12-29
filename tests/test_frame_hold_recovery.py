@@ -31,7 +31,7 @@ async def finish(ws, work):
     while not work.done():
         receive = asyncio.create_task(ws.recv())
         try:
-            done, _ = await asyncio.wait({receive, work}, timeout=3, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({receive, work}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
             assert done, "session did not finish"
             if receive in done:
                 event = json.loads(receive.result())
@@ -49,7 +49,7 @@ def act(s, entry, lines):
     return s.live_act(lines) if entry == "live" else s.call("act", lines=lines)
 
 
-async def eventually(check, timeout=2):
+async def eventually(check, timeout=30):
     async with asyncio.timeout(timeout):
         while not check():
             await asyncio.sleep(0.005)
@@ -169,7 +169,7 @@ def test_a_clear_waits_for_a_new_frame_before_observing_judging_or_acting(monkey
             else:
                 request = act(s, op, ["click 10 10"])
             work = asyncio.create_task(request)
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done() and not s.pending
             await ws.send(frame(18))
             commands, result = await finish(ws, work)
@@ -193,10 +193,10 @@ def test_a_frame_received_while_held_cannot_resume_the_session(monkeypatch):
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
             work = asyncio.create_task(s.call("observe"))
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done()
             await ws.send(frame(19))
-            assert (await asyncio.wait_for(work, 2))["seq"] == 19
+            assert (await asyncio.wait_for(work, 30))["seq"] == 19
 
     asyncio.run(run())
 
@@ -211,10 +211,10 @@ def test_an_identical_heartbeat_on_the_same_clock_tick_is_a_fresh_generation(mon
             blocked = frame_wait(monkeypatch, s)
             b = s.brain(planning=True)
             work = asyncio.create_task(b._wait_frames())
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done()
             s.media(frame(18))
-            assert await asyncio.wait_for(work, 2) is None
+            assert await asyncio.wait_for(work, 30) is None
             assert s.ring.newest().t == original.t and not s.ring.newest().changed
             assert s.frame_hold(original) is not None and s.frame_hold() is None
 
@@ -228,10 +228,10 @@ def test_a_hold_that_cleared_before_the_planner_wait_still_requires_a_new_frame(
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
             work = asyncio.create_task(s.brain(planning=True)._wait_frames())
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done()
             await ws.send(frame(18))
-            assert await asyncio.wait_for(work, 2) is None
+            assert await asyncio.wait_for(work, 30) is None
 
     asyncio.run(run())
 
@@ -249,7 +249,7 @@ def test_a_new_task_keeps_the_planners_hold_wait_instead_of_failing_at_entry(mon
             monkeypatch.setattr(SessionBrain, "_wait_frames", wait_frames)
             await hold(ws, s)
             await s.start("fill in the fixture form carefully")
-            await asyncio.wait_for(waiting.wait(), 2)
+            await asyncio.wait_for(waiting.wait(), 30)
             assert s.frames_held is not None
             assert not s.job.done() and s.current is not None
             await s.stop()
@@ -265,10 +265,10 @@ def test_the_planners_kill_switch_ends_a_recovery_wait_promptly(monkeypatch):
             blocked = frame_wait(monkeypatch, s)
             b = s.brain(planning=True)
             work = asyncio.create_task(b._wait_frames())
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done()
             b.killswitch.trigger("Stop")
-            await asyncio.wait_for(work, 1)
+            await asyncio.wait_for(work, 30)
             assert b.killswitch.stopped
 
     asyncio.run(run())
@@ -283,11 +283,11 @@ def test_another_hold_during_recovery_refuses_the_waiting_action(monkeypatch):
             work = asyncio.create_task(s.call("act", lines=["click 10 10"]))
             # The second hold must reach the action inside its recovery wait,
             # not at the entry check it would meet if it arrived first.
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done() and s.ring._waiters
             await hold(ws, s)
             with pytest.raises(ValueError, match="held:"):
-                await asyncio.wait_for(work, 2)
+                await asyncio.wait_for(work, 30)
             assert not s.pending
 
     asyncio.run(run())
@@ -300,7 +300,7 @@ def test_a_hold_and_its_clear_back_to_back_during_recovery_refuse_the_waiting_ac
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
             work = asyncio.create_task(s.call("act", lines=["click 10 10"]))
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done() and s.ring._waiters
             # No scheduler step between them: the wait never sees frames_held set.
             s.note_frames_held(HELD)
@@ -322,7 +322,7 @@ def test_cancellation_or_stop_during_recovery_sends_no_input(monkeypatch, stop):
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
             work = asyncio.create_task(s.call("act", lines=["click 10 10"]))
-            await asyncio.wait_for(blocked.wait(), 2)
+            await asyncio.wait_for(blocked.wait(), 30)
             assert not work.done()
             if stop:
                 await s.stop()

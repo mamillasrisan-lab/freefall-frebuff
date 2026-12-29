@@ -119,7 +119,7 @@ fn fixture_with(args: &[&str]) -> Fixture {
         .spawn()
         .expect("start the fixture");
     let out = lines(&mut child);
-    let ready = out.recv_timeout(Duration::from_secs(10)).expect("fixture not ready");
+    let ready = out.recv_timeout(Duration::from_secs(30)).expect("fixture not ready");
     let pid = ready
         .strip_prefix("ready pid=")
         .and_then(|p| p.parse().ok())
@@ -198,7 +198,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     win::init().unwrap();
     let fx = fixture();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let target = loop {
         match win::find_target("freefall-fixture") {
             Ok(t) => break t,
@@ -232,9 +232,9 @@ fn private_background_session_types_and_presses_through_ui_automation() {
         name: "freefall-fixture".into(),
     };
     assert_eq!(cfg.platform.as_deref(), Some("windows"));
-    let t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+    let t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
     let mut c = Client::new(cfg, t, b);
-    c.start(Duration::from_secs(10)).unwrap();
+    c.start(Duration::from_secs(30)).unwrap();
     assert!(c.capture_once().unwrap(), "first Private-mode frame: {:?}", c.log);
 
     // Number the elements exactly as the client did, then script the planner.
@@ -301,7 +301,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     assert!(via.iter().any(|v| v.contains("ax-press")), "{via:?}");
     let pressed = fx
         .out
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("the fixture saw no press");
     assert_eq!(pressed, "pressed name=hello from freefall");
 
@@ -380,7 +380,7 @@ impl Picture {
 
 /// The fixture's own window: its handle and `[left, top, right, bottom]`.
 fn fixture_window(target: TargetBinding) -> (isize, [i32; 4]) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some((hwnd, w)) = win::probe::windows()
             .into_iter()
@@ -434,7 +434,7 @@ fn private_picture(capture: &mut dyn Capture, target: TargetBinding) -> Picture 
 }
 
 fn fixture_target(fx: &Fixture) -> TargetBinding {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let target = loop {
         match win::find_target("freefall-fixture") {
             Ok(t) => break t,
@@ -573,17 +573,24 @@ fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
     // The agent's own Esc (tagged) twice: ignored.
     esc(freefall_windows::keys::EXTRA_INFO);
     esc(freefall_windows::keys::EXTRA_INFO);
-    std::thread::sleep(Duration::from_millis(200));
     let mut a = InputArbiter::new();
-    let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| a.observe(e, true)).collect();
-    assert!(!decisions.is_empty(), "the hooks saw nothing");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut decisions: Vec<Decision> = Vec::new();
+    while decisions.is_empty() {
+        assert!(Instant::now() < deadline, "the hooks saw nothing");
+        decisions.extend(monitor.drain().into_iter().map(|e| a.observe(e, true)));
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(decisions.iter().all(|d| *d == Decision::Ignore), "{decisions:?}");
     // The same keys untagged (as if the user pressed them): Esc twice stops everything.
     esc(0);
     esc(0);
-    std::thread::sleep(Duration::from_millis(200));
-    let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| a.observe(e, true)).collect();
-    assert!(decisions.contains(&Decision::KillAll), "{decisions:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !decisions.contains(&Decision::KillAll) {
+        assert!(Instant::now() < deadline, "Esc twice did not stop: {decisions:?}");
+        decisions.extend(monitor.drain().into_iter().map(|e| a.observe(e, true)));
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Drive mode is not reachable from the binary yet (runner.rs refuses it);
@@ -597,7 +604,7 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     win::init().unwrap();
     let fx = fixture();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let target = loop {
         match win::find_target("freefall-fixture") {
             Ok(t) => break t,
@@ -786,7 +793,7 @@ fn background_typing_delivers_to_unfocused_child_controls_and_catches_drops() {
         }
     });
 
-    let handles = rx.recv_timeout(Duration::from_secs(5)).expect("bg ui window");
+    let handles = rx.recv_timeout(Duration::from_secs(30)).expect("bg ui window");
     let [main, rich_rw, edit_pw, edit_ro, edit_extra] = handles.map(|h| HWND(h as *mut _));
 
     struct Cleanup(HWND, Option<std::thread::JoinHandle<()>>);
@@ -839,7 +846,7 @@ fn background_typing_delivers_to_unfocused_child_controls_and_catches_drops() {
         let start = std::time::Instant::now();
         while FOCUS_CLEARED.load(std::sync::atomic::Ordering::SeqCst) == seen || thread_focus() != 0 {
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < Duration::from_secs(30),
                 "the test window kept its focus"
             );
             std::thread::sleep(Duration::from_millis(10));
@@ -1171,7 +1178,7 @@ fn the_client_starts_the_bundled_brain_next_to_it_and_stops_it_on_exit() {
         .unwrap_or_else(|| panic!("{line}"));
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap_or_else(|_| panic!("{line}"));
     // ...and stopped it when it exited.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
         assert!(
             Instant::now() < deadline,
@@ -1179,4 +1186,191 @@ fn the_client_starts_the_bundled_brain_next_to_it_and_stops_it_on_exit() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Offline voice mode with the fake parts (`--fake --voice`), the real brain,
+/// and the real keyboard hook: the fake microphone's tones become the scripted
+/// utterances, each transcript goes to the brain, its reply is spoken by the
+/// fake speaker, the indicator shows listening and speaking, Ctrl+Alt+Space
+/// pauses and resumes listening, and Esc twice stops the run with exit 0.
+#[test]
+fn voice_mode_with_fake_parts_speaks_replies_and_obeys_the_shortcut() {
+    if !enabled() {
+        return;
+    }
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+        VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_SPACE,
+    };
+
+    /// Wait until the client's stdout satisfies `done`, collecting every line.
+    fn wait_for(
+        rx: &Receiver<String>,
+        seen: &mut Vec<String>,
+        proc: &mut Proc,
+        what: &str,
+        done: impl Fn(&[String]) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            if done(seen) {
+                return;
+            }
+            if Instant::now() >= deadline {
+                panic!("timed out waiting for {what}; saw:\n{seen:#?}");
+            }
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(line) => {
+                    eprintln!("voice e2e: {line}");
+                    seen.push(line);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if let Ok(Some(status)) = proc.0.try_wait() {
+                        // Drain what is left so the failure message is complete.
+                        while let Ok(line) = rx.try_recv() {
+                            seen.push(line);
+                        }
+                        panic!("client exited ({status}) before {what}; saw:\n{seen:#?}");
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if done(seen) {
+                        return;
+                    }
+                    panic!("client closed stdout before {what}; saw:\n{seen:#?}");
+                }
+            }
+        }
+    }
+
+    fn send_keys(keys: &[VIRTUAL_KEY]) {
+        let record = |vk: VIRTUAL_KEY, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        let mut records: Vec<INPUT> = keys.iter().map(|&vk| record(vk, false)).collect();
+        records.extend(keys.iter().rev().map(|&vk| record(vk, true)));
+        // SAFETY: initialized keyboard records; the low-level hooks see them as user input.
+        let sent = unsafe { SendInput(&records, size_of::<INPUT>() as i32) };
+        assert_eq!(sent as usize, records.len(), "SendInput was cut short");
+    }
+    let pause_chord = [VK_LCONTROL, VK_LMENU, VK_SPACE];
+    let count = |seen: &[String], needle: &str| seen.iter().filter(|l| l.contains(needle)).count();
+
+    let dir = repo().join(".scratch");
+    std::fs::create_dir_all(&dir).unwrap();
+    let brain_script = dir.join("windows-e2e-voice-brain.txt");
+    std::fs::write(&brain_script, "say \"voice answer one\"\ndone \"heard you\"\n").unwrap();
+    let (_brain, url) = brain(&brain_script);
+    let voice_script = dir.join("windows-e2e-voice.txt");
+    std::fs::write(&voice_script, "hello voice\nsecond question\n").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_freefall-windows"))
+        .args(["--fake", "--voice", "--seconds", "20", "--brain", &url])
+        .env("FREEFALL_VOICE_SCRIPT", &voice_script)
+        .env_remove("FREEFALL_VOSK_MODEL")
+        .env_remove("FREEFALL_VOSK_DLL")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start freefall-windows --fake --voice");
+    let rx = lines(&mut child);
+    let mut proc = Proc(child);
+    let mut seen: Vec<String> = Vec::new();
+
+    // The fake microphone starts listening and sends the first transcript.
+    wait_for(&rx, &mut seen, &mut proc, "the first listening indicator", |s| {
+        s.iter().any(|l| l == "voice: indicator listening")
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the first transcript", |s| {
+        s.iter().any(|l| l == "voice: heard \"hello voice\"")
+    });
+    // The brain's say line is spoken and the indicator says speaking.
+    wait_for(&rx, &mut seen, &mut proc, "the first spoken reply", |s| {
+        s.iter().any(|l| l == "voice: speaking \"voice answer one\"")
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the speaking indicator", |s| {
+        s.iter().any(|l| l == "voice: indicator speaking")
+    });
+
+    // Ctrl+Alt+Space pauses while the reply is speaking, before the second
+    // utterance starts: speech stops, the indicator hides, the first task
+    // still finishes, and no second utterance is heard while paused.
+    send_keys(&pause_chord);
+    wait_for(&rx, &mut seen, &mut proc, "voice off after the shortcut", |s| {
+        s.iter().any(|l| l.contains("voice: voice off"))
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the first task done", |s| {
+        s.iter().any(|l| l == "voice: task done")
+    });
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_millis(700) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => {
+                eprintln!("voice e2e (paused): {line}");
+                seen.push(line);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    assert_eq!(
+        count(&seen, "second question"),
+        0,
+        "voice was paused but heard the second utterance:\n{seen:#?}"
+    );
+
+    // Ctrl+Alt+Space resumes: the second utterance is heard and answered.
+    send_keys(&pause_chord);
+    wait_for(&rx, &mut seen, &mut proc, "voice on after the shortcut", |s| {
+        s.iter().any(|l| l.contains("voice: voice on"))
+    });
+    wait_for(&rx, &mut seen, &mut proc, "the second transcript", |s| {
+        s.iter().any(|l| l == "voice: heard \"second question\"")
+    });
+    wait_for(&rx, &mut seen, &mut proc, "two finished tasks", |s| {
+        count(s, "voice: task done") >= 2
+    });
+    wait_for(&rx, &mut seen, &mut proc, "two spoken replies", |s| {
+        count(s, "voice: speaking \"voice answer one\"") >= 2
+    });
+
+    // Esc twice stops everything, like the text runner.
+    for _ in 0..2 {
+        send_keys(&[VK_ESCAPE]);
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    wait_for(&rx, &mut seen, &mut proc, "the stop line", |s| {
+        s.iter().any(|l| l == "stopped: Esc pressed twice")
+    });
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = proc.0.try_wait().expect("wait for the client") {
+            break status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the voice client did not exit after Esc twice; saw:\n{seen:#?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(status.code(), Some(0), "voice client exit; saw:\n{seen:#?}");
+    assert!(
+        seen.iter().any(|l| l == "voice: indicator speaking"),
+        "indicator showed speaking"
+    );
+    assert!(
+        seen.iter()
+            .any(|l| l == "voice: fake microphone, transcriber and speaker; nothing is recorded or played"),
+        "the fake voice parts are named"
+    );
 }

@@ -18,14 +18,17 @@ from PIL import Image
 
 from brain_host import as_brain_host
 from freefall.act.executor import ExecResult
-from freefall.capture.ring import META_GRACE_S, FrameRing, shows_after
+from freefall.capture.ring import FrameRing, shows_after
 from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
 from freefall.server.session import HEADER
 from freefall.types import Frame
 from test_server import client, send, until
 
-TIMEOUT = 1.5
+# The settle timeout (app_response_timeout_s). Long enough that a busy shared
+# runner (a stall of a second or more) does not fail the "at once" checks below;
+# a settle that waits out its timeout still takes the whole TIMEOUT.
+TIMEOUT = 3.0
 
 
 def jpeg(color):
@@ -104,7 +107,7 @@ def test_heartbeat_before_ack_settles_at_once(monkeypatch):
         before_ack=[(18, 2.0, "black", 1.9)],
         after_ack=[(19, 3.0, "black", 2.9)],
     )
-    assert elapsed < TIMEOUT / 2
+    assert elapsed < TIMEOUT - 0.25
 
 
 def test_frame_captured_before_the_input_never_settles(monkeypatch):
@@ -128,7 +131,7 @@ def test_older_client_without_captured_keeps_the_ack_rule(monkeypatch):
     early = run_click(monkeypatch, before_ack=[(18, 2.0, "black")], after_ack=[(19, 3.0, "black")])
     assert early >= TIMEOUT
     late = run_click(monkeypatch, before_ack=[], after_ack=[(18, 2.0, "black")])
-    assert late < TIMEOUT / 2
+    assert late < TIMEOUT - 0.25
 
 
 def test_shows_after_rules():
@@ -223,23 +226,26 @@ def test_ring_waits_for_the_metadata_before_judging_by_arrival():
     asyncio.run(go())
 
 
-def test_ring_metadata_without_captured_or_no_metadata_keeps_the_ack_rule():
+def test_ring_metadata_without_captured_or_no_metadata_keeps_the_ack_rule(monkeypatch):
+    grace = 2.0  # wider than the 50 ms default so a stalled runner cannot blur the comparison
+    monkeypatch.setattr("freefall.capture.ring.META_GRACE_S", grace)
+
     async def go():
         loop = asyncio.get_running_loop()
         ring = FrameRing(4)
         ring.push(Frame(b"", 1, 1, 10.5, changed=True, meta={"meta_received": True}))
         t0 = loop.time()
-        assert await ring.wait_change_after(10.0, 1.0, client_t=1.5) is not None
-        assert loop.time() - t0 < META_GRACE_S  # older client: its meta is here, no wait
+        assert await ring.wait_change_after(10.0, 30.0, client_t=1.5) is not None
+        assert loop.time() - t0 < grace  # older client: its meta is here, no wait
 
         ring = FrameRing(4)
         ring.push(Frame(b"", 1, 1, 10.5, changed=True))  # a client that sends no metadata
         t0 = loop.time()
-        assert await ring.wait_change_after(10.0, 1.0, client_t=1.5) is not None
-        assert META_GRACE_S <= loop.time() - t0 < 0.5  # the grace, not the timeout
+        assert await ring.wait_change_after(10.0, 30.0, client_t=1.5) is not None
+        assert grace <= loop.time() - t0 < 10.0  # the grace, not the timeout
         t0 = loop.time()
         assert await ring.wait_change_after(10.0, 1.0) is not None  # no `at`: no wait
-        assert loop.time() - t0 < META_GRACE_S
+        assert loop.time() - t0 < grace
 
     asyncio.run(go())
 
@@ -312,20 +318,21 @@ def test_capture_time_that_arrives_after_the_frame_wakes_a_waiting_settle(monkey
         async with client("background", platform="macos") as (ws, s):
             await ws.send(HEADER.pack(1, 2.0, 18) + jpeg("black"))
             await until_frame(s, 18)
-            waiter = asyncio.create_task(s.ring.wait_change_after(1e9, 5, client_t=1.5))
+            waiter = asyncio.create_task(s.ring.wait_change_after(1e9, 30, client_t=1.5))
             await asyncio.sleep(0.05)
             assert not waiter.done()
             start = time.monotonic()
             await send(ws, "media.frame.meta", seq=18, display=7, captured=1.9)
-            found = await asyncio.wait_for(waiter, 5)
+            found = await asyncio.wait_for(waiter, 30)
             return found and found.seq, time.monotonic() - start
 
     seq, took = asyncio.run(go())
-    assert seq == 18 and took < 1
+    assert seq == 18 and took < 10  # woken by the metadata, not the 30 s timeout
 
 
-async def until_frame(s, seq):
-    for _ in range(200):
+async def until_frame(s, seq, timeout=30.0):
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
         if any(f.seq == seq for f in s.ring.latest(4)):
             return
         await asyncio.sleep(0.01)

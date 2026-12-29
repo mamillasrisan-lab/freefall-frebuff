@@ -94,7 +94,7 @@ fn brain_with_token(token: Option<&str>) -> Option<FakeBrain> {
 fn run_demo(c: &mut Client<WsTransport>) {
     c.capture_once().unwrap();
     c.send_text("show me a dry run").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut last = Instant::now();
     while Instant::now() < deadline {
         if let Some(BrainEvent::TaskUpdated(t)) = c.pump(Duration::from_millis(100)).unwrap()
@@ -114,9 +114,9 @@ fn run_demo(c: &mut Client<WsTransport>) {
 fn dry_run_demo_with_the_real_brain_posts_nothing() {
     let Some(b) = brain() else { return };
     let (backends, h) = fakes::backends(None);
-    let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
+    let t = WsTransport::connect(&b.url, Duration::from_secs(30)).unwrap();
     let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), t, backends);
-    let created = c.start(Duration::from_secs(5)).unwrap();
+    let created = c.start(Duration::from_secs(30)).unwrap();
     assert_eq!(created.brain, "freefall/0.2");
     run_demo(&mut c);
     let lines: Vec<&str> = c.results.iter().map(|r| r.cmd_id.as_str()).collect();
@@ -146,7 +146,7 @@ fn runner_distinguishes_a_connection_check_from_an_unfinished_request() {
 
     // A typed click has no pointer. The brain stops this instant task before it can act.
     args.text = Some("click".into());
-    args.seconds = 5;
+    args.seconds = 30;
     assert_eq!(request(&args).unwrap_err(), "task stopped");
 }
 
@@ -226,7 +226,7 @@ fn the_binaries_runner_finishes_the_demo() {
         "--text",
         "show me a dry run",
         "--seconds",
-        "20",
+        "60",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -251,7 +251,7 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
         "--text",
         "show me a dry run",
         "--seconds",
-        "20",
+        "60",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -310,9 +310,9 @@ fn private_background_demo_with_the_real_brain_stays_on_the_target() {
     // demo clicks the text field under (640, 360) and types a phrase with
     // spaces: the click names the focus (a "field"), so nothing asks.
     assert_eq!(cfg.confirm, ConfirmPolicy::Deny);
-    let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
+    let t = WsTransport::connect(&b.url, Duration::from_secs(30)).unwrap();
     let mut c = Client::new(cfg, t, backends);
-    c.start(Duration::from_secs(5)).unwrap();
+    c.start(Duration::from_secs(30)).unwrap();
     run_demo(&mut c);
     assert!(!c.log.iter().any(|l| l.starts_with("confirm ")), "{:?}", c.log);
     assert!(c.results.iter().all(|r| r.ok), "{:?}", c.results);
@@ -333,7 +333,7 @@ fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
         return;
     };
     let addr = freefall_client_core::transport::loopback_addr(&b.url).unwrap();
-    assert_eq!(owner::listener(addr, Duration::from_secs(1)), Listener::Freefall);
+    assert_eq!(owner::listener(addr, Duration::from_secs(30)), Listener::Freefall);
 
     let a = parse_args(&[
         "--fake".into(),

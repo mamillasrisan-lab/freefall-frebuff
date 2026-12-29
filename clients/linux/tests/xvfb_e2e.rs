@@ -41,7 +41,7 @@ fn status(var: &str) -> Value {
 }
 
 fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if ok() {
             return;
@@ -226,7 +226,7 @@ fn xvfb_end_to_end() {
             mode: Mode::DryRun,
             private: Some("freefall-fixture".into()),
             fake: false,
-            seconds: 20,
+            seconds: 60,
             yes: false,
             show_password_managers: false,
         };

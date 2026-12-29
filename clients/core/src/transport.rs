@@ -384,7 +384,7 @@ mod tests {
             let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
         });
         let url = format!("ws://127.0.0.1:{port}/v1/session");
-        let error = match WsTransport::connect(&url, Duration::from_secs(5)) {
+        let error = match WsTransport::connect(&url, Duration::from_secs(30)) {
             Ok(_) => panic!("a plain HTTP answer is not a brain"),
             Err(e) => e,
         };
@@ -486,10 +486,10 @@ mod tests {
             ws.send(Message::text("hello")).unwrap();
             let _ = ws.read();
         });
-        let mut t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+        let mut t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
         assert_eq!(t.socket_read_timeout(), None);
         assert_eq!(
-            t.recv(Duration::from_secs(5)).unwrap(),
+            t.recv(Duration::from_secs(30)).unwrap(),
             Some(Incoming::Text("hello".into()))
         );
         assert_eq!(t.recv(Duration::from_millis(20)).unwrap(), None);
@@ -500,10 +500,16 @@ mod tests {
 
     #[test]
     fn ws_messages_survive_many_short_timeouts() {
-        let (url, brain) = brain(|mut ws| {
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (url, brain) = brain(move |mut ws| {
             for n in 0..200 {
                 ws.send(Message::text(format!("m{n}"))).unwrap();
-                if n % 50 == 0 {
+                if n == 0 {
+                    // Hold the rest until the client saw a short recv time
+                    // out: a busy runner cannot deliver everything before
+                    // the first read.
+                    go_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+                } else if n % 50 == 0 {
                     std::thread::sleep(Duration::from_millis(30));
                 }
             }
@@ -514,17 +520,24 @@ mod tests {
             ws.close(None).unwrap();
             while ws.read().is_ok() {}
         });
-        let mut t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+        let mut t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
         let mut texts = Vec::new();
         let mut binary = None;
         let mut timeouts = 0;
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut gated = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while binary.is_none() && std::time::Instant::now() < deadline {
             match t.recv(Duration::from_millis(1)).unwrap() {
                 Some(Incoming::Text(s)) => texts.push(s),
                 Some(Incoming::Binary(b)) => binary = Some(b),
                 Some(Incoming::Closed) => panic!("closed early"),
-                None => timeouts += 1,
+                None => {
+                    timeouts += 1;
+                    if !gated {
+                        go_tx.send(()).unwrap();
+                        gated = true;
+                    }
+                }
             }
         }
         assert_eq!(texts, (0..200).map(|n| format!("m{n}")).collect::<Vec<_>>());
@@ -532,38 +545,35 @@ mod tests {
         assert!(timeouts > 0, "short timeouts happened in between");
         t.send_text("ping me".into()).unwrap();
         assert_eq!(
-            t.recv(Duration::from_secs(5)).unwrap(),
+            t.recv(Duration::from_secs(30)).unwrap(),
             Some(Incoming::Text("ping me".into()))
         );
-        assert_eq!(t.recv(Duration::from_secs(5)).unwrap(), Some(Incoming::Closed));
+        assert_eq!(t.recv(Duration::from_secs(30)).unwrap(), Some(Incoming::Closed));
         drop(t);
         brain.join().unwrap();
     }
 
     #[test]
     fn ws_timeout_waits_about_as_long_as_asked() {
-        let (url, brain) = brain(|mut ws| {
-            std::thread::sleep(Duration::from_millis(1000));
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (url, brain) = brain(move |mut ws| {
+            // The message is sent only after the first recv timed out.
+            go_rx.recv_timeout(Duration::from_secs(30)).unwrap();
             ws.send(Message::text("late")).unwrap();
             let _ = ws.read();
         });
-        let mut t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+        let mut t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
         let start = std::time::Instant::now();
         assert_eq!(t.recv(Duration::from_millis(100)).unwrap(), None);
         let waited = start.elapsed();
-        // The message comes 1 s in: the wide upper bound leaves room for a
-        // busy CI runner and still shows recv returned at its own timeout.
-        assert!(
-            waited >= Duration::from_millis(90) && waited < Duration::from_millis(800),
-            "{waited:?}"
-        );
-        // Woken by the message, not by the end of the timeout.
-        let start = std::time::Instant::now();
+        assert!(waited >= Duration::from_millis(90), "{waited:?}");
+        // Woken by the message, not by the end of the timeout: the brain
+        // sends only now, and recv(30 s) returns the text, not a timeout.
+        go_tx.send(()).unwrap();
         assert_eq!(
-            t.recv(Duration::from_secs(10)).unwrap(),
+            t.recv(Duration::from_secs(30)).unwrap(),
             Some(Incoming::Text("late".into()))
         );
-        assert!(start.elapsed() < Duration::from_secs(5));
         drop(t);
         brain.join().unwrap();
     }
@@ -584,7 +594,7 @@ mod tests {
             let _ = ws.close(None);
             while ws.read().is_ok() {}
         });
-        let mut t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+        let mut t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
         let mut missed = 0;
         for i in 0..N {
             go_tx.send(()).unwrap();
@@ -594,7 +604,7 @@ mod tests {
                 Some(Incoming::Text(m)) => assert_eq!(m, format!("m{i}")),
                 None => {
                     missed += 1;
-                    let late = t.recv(Duration::from_secs(5)).unwrap();
+                    let late = t.recv(Duration::from_secs(30)).unwrap();
                     assert_eq!(late, Some(Incoming::Text(format!("m{i}"))));
                 }
                 other => panic!("{other:?}"),
@@ -611,9 +621,9 @@ mod tests {
     #[test]
     fn ws_brain_that_goes_away_reads_as_closed_or_error() {
         let (url, brain) = brain(drop);
-        let mut t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+        let mut t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
         brain.join().unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             match t.recv(Duration::from_millis(50)) {
                 Ok(Some(Incoming::Closed)) | Err(_) => break,

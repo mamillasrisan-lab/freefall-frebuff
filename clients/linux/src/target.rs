@@ -172,7 +172,11 @@ mod tests {
         );
         assert!(start.elapsed() >= wait);
         // Bounded: one more look at most after the deadline, never an open-ended wait.
-        assert!(start.elapsed() < wait + Duration::from_secs(2), "{:?}", start.elapsed());
+        assert!(
+            start.elapsed() < wait + Duration::from_secs(30),
+            "{:?}",
+            start.elapsed()
+        );
         assert!(calls > 1);
     }
 

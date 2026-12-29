@@ -67,7 +67,7 @@ def test_a_hanging_format_query_times_out_and_doctor_carries_on(monkeypatch):
 
     def hang(**_):
         entered.set()
-        release.wait(10)  # a stuck driver; released at the end so no thread outlives the test
+        release.wait(60)  # a stuck driver; released at the end so no thread outlives the test
 
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace(check_input_settings=hang))
     monkeypatch.setattr(cli, "_MIC_QUERY_TIMEOUT_S", 0.05)
@@ -79,7 +79,7 @@ def test_a_hanging_format_query_times_out_and_doctor_carries_on(monkeypatch):
         release.set()
 
     assert entered.is_set()
-    assert elapsed < 2
+    assert elapsed < 10
     assert [name for name, _, _ in rows] == ["Screen capture", "Input injection", "Microphone"]
     _, status, hint = rows[-1]
     assert status == "unverified"

@@ -35,7 +35,7 @@ async def _create(hub, **data):
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
             await ws.send(json.dumps({"type": "session.create", "data": {"modes": ["dry-run"], **data}}))
             try:
-                async with asyncio.timeout(3):
+                async with asyncio.timeout(30):
                     return json.loads(await ws.recv())
             except ConnectionClosed as exc:
                 return exc.rcvd
@@ -91,7 +91,7 @@ def test_mcp_control_still_reaches_the_apps_session(monkeypatch):
             monkeypatch.setattr(mcp, "socket_path", lambda _port: path)
             async with control, ws_connection(hub.websocket, tmp + "/ws") as app:
                 await app.send(json.dumps({"type": "session.create", "data": {"modes": ["dry-run"], **owner_fields()}}))
-                async with asyncio.timeout(3):
+                async with asyncio.timeout(30):
                     assert json.loads(await app.recv())["type"] == "session.created"
                 assert (await _create(hub)).code == 1008  # a stranger is refused; the app stays the only session
                 bridge = mcp.Bridge()

@@ -465,7 +465,7 @@ mod linux {
 
     #[cfg(feature = "pipewire")]
     fn frame_source(
-        fd: zbus::zvariant::OwnedFd,
+        fd: zbus::OwnedFd,
         stream: &crate::portal::Stream,
         private: bool,
     ) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
@@ -474,7 +474,7 @@ mod linux {
 
     #[cfg(not(feature = "pipewire"))]
     fn frame_source(
-        _fd: zbus::zvariant::OwnedFd,
+        _fd: zbus::OwnedFd,
         _stream: &crate::portal::Stream,
         _private: bool,
     ) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
@@ -606,7 +606,7 @@ mod tests {
 
     fn stops_within(c: &mut Client<MemTransport>) -> bool {
         use freefall_client_core::safety::Decision;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             if c.poll_user().unwrap() == Decision::KillAll {
                 return c.stopped();

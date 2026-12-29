@@ -328,15 +328,19 @@ import Testing
         let start = Date()
         // The app does not answer (as under kill -STOP): the frame is held after the limit.
         #expect(prober.run(limit: 0.1) { release.wait(); return .none } == .unknown)
-        #expect(Date().timeIntervalSince(start) < 0.5)
-        // While that probe is still stuck, the next frames are held at once.
-        let again = Date()
-        #expect(prober.run(limit: 0.1) { .none } == .unknown)
-        #expect(Date().timeIntervalSince(again) < 0.05)
+        // A guard against a hang only: the call returns at its 0.1 s limit, so
+        // a stalled runner would have to delay it this long to fail.
+        #expect(Date().timeIntervalSince(start) < 30)
+        // While that probe is still stuck, the next frames are held at once:
+        // the work is not even queued.
+        var ran = false
+        #expect(prober.run(limit: 0.1) { ran = true; return .none } == .unknown)
+        #expect(!ran)
         // Once it returns, probes answer again.
         release.signal()
         var answered = SecureFieldMask.FocusedField.unknown
-        for _ in 0..<50 where answered == .unknown {
+        let end = Date().addingTimeInterval(30)
+        while answered == .unknown && Date() < end {
             answered = prober.run(limit: 0.1) { .secure(Self.secureField) }
             if answered == .unknown { usleep(10_000) }
         }

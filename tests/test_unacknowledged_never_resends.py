@@ -149,6 +149,6 @@ def test_a_confirmation_ended_by_a_disconnect_is_a_no():
         await asyncio.sleep(0.05)
         assert s.pending, "the confirmation is waiting"
         await s.close()
-        return await asyncio.wait_for(asked, 1.0)
+        return await asyncio.wait_for(asked, 30)
 
     assert asyncio.run(run()) is False

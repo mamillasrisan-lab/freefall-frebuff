@@ -9,9 +9,11 @@ What Freefall does and does not do here:
 - It finds `codex` in the usual install folders, then absolute PATH folders
   (never empty, relative or current-folder entries), or takes an absolute
   `codex_bin` / FREEFALL_CODEX_BIN. The file and its folder must be owned by
-  root or the user and not writable by others. It never installs or downloads
-  it, and every Codex command runs with that one path, a trimmed environment
-  (no API keys) and the home or an empty folder as working folder.
+  root or the user and not writable by others. On Windows the file and its
+  folder must be inside the user's profile and owned by this user: `codex.exe`
+  from the standalone installer, or npm's `codex.cmd`. It never installs or
+  downloads it, and every Codex command runs with that one path, a trimmed
+  environment (no API keys) and the home or an empty folder as working folder.
 - It never reads, copies or forwards the user's Codex credentials. It only
   runs the CLI, which signs in by itself; sign-in state comes from the
   protocol's `account/read` (account type and plan, no token) or from
@@ -41,9 +43,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import deque
 from glob import glob
 from pathlib import Path
+from functools import lru_cache
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
@@ -165,12 +169,51 @@ def codex_error(prefix: str, err: Any, model: str | None) -> str:
 # Groups whose members can already act as root (macOS): a folder they may write
 # to is as trusted as a root-owned one. Homebrew's /opt/homebrew/bin is admin-writable.
 _TRUSTED_GIDS = {0, 80}  # wheel, admin
-_SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+# Windows: a Codex CLI is trusted only when it is inside the user's profile and
+# its owner is this user (see _windows_safe_owner).
+_WINDOWS_EXE_SUFFIXES = (".exe", ".cmd", ".bat")
+
+
+def _trust_kind() -> str:
+    """'posix' (file owner uid and mode bits), 'windows' (file owner and profile) or 'none'."""
+    if hasattr(os, "getuid"):
+        return "posix"
+    if sys.platform == "win32":
+        return "windows"
+    return "none"
+
+
+def ownership_issue() -> str | None:
+    """A message when this platform has no way to tell who may replace a file."""
+    if _trust_kind() == "none":
+        return (
+            "Freefall could not find a trusted Codex CLI because file ownership checks "
+            "are unavailable on this platform. Choose another provider."
+        )
+    return None
+
+
+def binary_names(name: str) -> tuple[str, ...]:
+    """The file names an executable has here: `name` on macOS and Linux; on
+    Windows the `.exe`, `.cmd` and `.bat` forms (Codex installs `codex.exe`
+    with the standalone installer and `codex.cmd` with npm)."""
+    return (f"{name}.exe", f"{name}.cmd", f"{name}.bat") if sys.platform == "win32" else (name,)
 
 
 def _candidate_dirs(home: Path) -> list[str]:
     """Where `codex` usually lives. Searched before PATH, so an earlier PATH
     folder cannot shadow a normal install."""
+    if sys.platform == "win32":
+        # os.environ holds the real profile even when a test passes another home.
+        appdata = os.environ.get("APPDATA") or str(home / "AppData/Roaming")
+        local = os.environ.get("LOCALAPPDATA") or str(home / "AppData/Local")
+        return [
+            os.path.join(local, "Programs", "OpenAI", "Codex", "bin"),  # the standalone installer
+            os.path.join(local, "Microsoft", "WinGet", "Links"),  # winget's codex.exe alias
+            os.path.join(appdata, "npm"),  # npm installs `codex.cmd` here
+            str(home / ".local/bin"),
+            str(home / ".bun/bin"),
+        ]
     dirs = [
         str(home / ".local/bin"),
         "/opt/homebrew/bin",
@@ -184,20 +227,150 @@ def _candidate_dirs(home: Path) -> list[str]:
     return dirs
 
 
-def ownership_issue() -> str | None:
-    """Windows needs a native ownership check before we can trust a CLI."""
-    if not hasattr(os, "getuid"):
-        return (
-            "Freefall could not find a trusted Codex CLI because file ownership checks "
-            "are unavailable on this platform. Choose another provider."
+@lru_cache(maxsize=1)
+def _windows_token_sids() -> frozenset[str]:
+    r"""The SIDs this user's new files are owned by: the user's own SID and the
+    token's default owner SID (BUILTIN\Administrators when an administrator
+    runs elevated). Empty when Windows will not tell us; then nothing is trusted."""
+    sids: set[str] = set()
+    try:
+        import ctypes
+        import ctypes.wintypes as wintypes
+
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        advapi32.OpenProcessToken.restype = wintypes.BOOL
+        advapi32.GetTokenInformation.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        advapi32.GetTokenInformation.restype = wintypes.BOOL
+        advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+
+        def sid_text(psid: int | None) -> str | None:
+            if not psid:
+                return None
+            text = ctypes.c_void_p()
+            if not advapi32.ConvertSidToStringSidW(ctypes.c_void_p(psid), ctypes.byref(text)):
+                return None
+            try:
+                return ctypes.wstring_at(text.value) if text.value else None
+            finally:
+                kernel32.LocalFree(text)
+
+        token = wintypes.HANDLE()
+        # TOKEN_QUERY = 0x0008
+        if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+            return frozenset()
+        try:
+            # TokenUser = 1 and TokenOwner = 4: each starts with a SID pointer.
+            for info_class in (1, 4):
+                size = wintypes.DWORD(0)
+                advapi32.GetTokenInformation(token, info_class, None, 0, ctypes.byref(size))
+                if not size.value:
+                    continue
+                buf = ctypes.create_string_buffer(size.value)
+                if not advapi32.GetTokenInformation(token, info_class, buf, size, ctypes.byref(size)):
+                    continue
+                sid = sid_text(ctypes.c_void_p.from_buffer(buf).value)
+                if sid:
+                    sids.add(sid.upper())
+        finally:
+            kernel32.CloseHandle(token)
+    except Exception:  # fail closed: any ctypes or Windows error means "untrusted"
+        return frozenset()
+    return frozenset(sids)
+
+
+def _windows_owner_sid(path: Path) -> str | None:
+    """The SID of the owner of `path`, from the Windows security API, or None."""
+    try:
+        import ctypes
+        import ctypes.wintypes as wintypes
+
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+        advapi32.GetNamedSecurityInfoW.argtypes = [
+            wintypes.LPCWSTR,
+            ctypes.c_int,
+            wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+
+        owner = ctypes.c_void_p()
+        sd = ctypes.c_void_p()
+        # SE_FILE_OBJECT = 1; OWNER_SECURITY_INFORMATION = 0x00000001.
+        err = advapi32.GetNamedSecurityInfoW(
+            str(path), 1, 0x00000001, ctypes.byref(owner), None, None, None, ctypes.byref(sd)
         )
-    return None
+        if err != 0:
+            return None
+        try:
+            if not owner.value:
+                return None
+            text = ctypes.c_void_p()
+            if not advapi32.ConvertSidToStringSidW(owner, ctypes.byref(text)):
+                return None
+            try:
+                return ctypes.wstring_at(text.value) if text.value else None
+            finally:
+                kernel32.LocalFree(text)
+        finally:
+            kernel32.LocalFree(sd)
+    except Exception:  # fail closed: any ctypes or Windows error means "untrusted"
+        return None
+
+
+def _in_user_profile(path: str | Path) -> bool:
+    """Is `path` inside the user's profile folder (the home folder, %USERPROFILE%)?"""
+    try:
+        profile = os.path.normcase(os.path.realpath(str(Path.home())))
+        target = os.path.normcase(os.path.realpath(str(path)))
+    except (OSError, ValueError):
+        return False
+    if not profile:
+        return False
+    return target == profile or target.startswith(profile.rstrip(os.sep) + os.sep)
+
+
+def _windows_safe_owner(path: Path) -> bool:
+    r"""Windows trust check: `path` must be inside the user's profile folder, and
+    its owner must be this user. The owner is the user's SID, or the default
+    owner SID of the user's token (BUILTIN\Administrators for an elevated admin):
+    the file a user creates is owned by one of those. No os.getuid or st_uid."""
+    if not _in_user_profile(path):
+        return False
+    owner = _windows_owner_sid(path)
+    return bool(owner) and owner.upper() in _windows_token_sids()
 
 
 def _safe_owner(path: Path) -> bool:
-    """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
-    if ownership_issue():
+    """Owned by root or this user and not writable by others (or by a group that is
+    not wheel/admin). On Windows: inside the user's profile, owned by this user."""
+    kind = _trust_kind()
+    if kind == "none":
         return False
+    if kind == "windows":
+        return _windows_safe_owner(path)
     try:
         st = path.stat()
     except OSError:
@@ -210,15 +383,22 @@ def _safe_owner(path: Path) -> bool:
 def trusted_executable(path: str | Path) -> str | None:
     """`path` itself (absolute, unresolved) when it is an executable file that
     nobody but root, admins or this user can replace: the file, its folder,
-    and the file and folder a symlink points to. Else None."""
+    and the file and folder a symlink points to. Else None. On Windows only
+    `.exe`, `.cmd` and `.bat` files count, and each checked file and folder
+    must be inside the user's profile and owned by this user."""
     p = Path(path)
     if not p.is_absolute():
         return None
     try:
         real = p.resolve(strict=True)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return None
-    if not real.is_file() or not os.access(real, os.X_OK):
+    if not real.is_file():
+        return None
+    if _trust_kind() == "windows":
+        if real.suffix.lower() not in _WINDOWS_EXE_SUFFIXES:
+            return None
+    elif not os.access(real, os.X_OK):
         return None
     if all(_safe_owner(x) for x in {p.parent, real, real.parent}):
         return str(p)
@@ -233,7 +413,9 @@ def _path_dirs(env: dict[str, str]) -> list[str]:
         cwd = None
     out = []
     for entry in env.get("PATH", "").split(os.pathsep):
-        if not entry or not os.path.isabs(entry) or os.path.realpath(entry) == cwd:
+        if not entry or not os.path.isabs(entry):
+            continue
+        if cwd is not None and os.path.normcase(os.path.realpath(entry)) == os.path.normcase(cwd):
             continue
         out.append(entry)
     return out
@@ -256,19 +438,23 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         p = os.path.expanduser(explicit)
         return trusted_executable(p) if os.path.isabs(p) else None
     seen: set[str] = set()
+    names = binary_names("codex")
     for folder in [*_candidate_dirs(home or Path.home()), *_path_dirs(env)]:
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, "codex"))
-        if found:
-            return found
+        for name in names:
+            found = trusted_executable(os.path.join(folder, name))
+            if found:
+                return found
     return None
 
 
 # Environment the Codex CLI gets: what it needs to run and reach the network,
 # never the brain's API keys (OPENAI_API_KEY and friends) or anything else.
+# On Windows `os.environ` holds its keys in upper case.
 _ENV_KEEP = {
+    # macOS and Linux
     "HOME",
     "USER",
     "LOGNAME",
@@ -290,23 +476,103 @@ _ENV_KEEP = {
     "__CF_USER_TEXT_ENCODING",
 }
 
+# Windows only: profile folders, SystemRoot and the other names a CLI reads.
+_WINDOWS_ENV_KEEP = {
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERNAME",
+    "USERDOMAIN",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMDATA",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+}
+
+
+def _env_get(env: dict[str, str], name: str) -> str:
+    """`env[name]`, also when a Windows environment dict uses another letter case."""
+    if name in env:
+        return env[name]
+    if sys.platform == "win32":
+        for k, v in env.items():
+            if k.upper() == name:
+                return v
+    return ""
+
+
+def _system_path(env: dict[str, str]) -> list[str]:
+    """The system folders a CLI may need on its PATH: /usr/bin and friends, or
+    on Windows System32, Windows and PowerShell under %SystemRoot%."""
+    if sys.platform == "win32":
+        root = _env_get(env, "SYSTEMROOT") or _env_get(env, "WINDIR") or r"C:\Windows"
+        return [
+            os.path.join(root, "System32"),
+            root,
+            os.path.join(root, "System32", "Wbem"),
+            os.path.join(root, "System32", "WindowsPowerShell", "v1.0"),
+        ]
+    return ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+
+
+def _node_dirs(env: dict[str, str]) -> list[str]:
+    """Windows: where Node.js is normally installed, for npm's `codex.cmd`
+    shim, which runs `node` from its PATH."""
+    if sys.platform != "win32":
+        return []
+    dirs = []
+    for base in (
+        _env_get(env, "PROGRAMFILES"),
+        _env_get(env, "PROGRAMFILES(X86)"),
+        _env_get(env, "LOCALAPPDATA"),
+    ):
+        if base:
+            dirs += [os.path.join(base, "nodejs"), os.path.join(base, "Programs", "nodejs")]
+    return dirs
+
 
 def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
     """A trimmed environment for Codex. PATH holds only trusted folders: where
     `codex` was found, where it really lives (an npm install runs
-    `#!/usr/bin/env node`), the usual install folders and the system ones."""
+    `#!/usr/bin/env node`), the usual install folders, the system ones and, on
+    Windows, Node.js (for npm's `codex.cmd`)."""
     env = os.environ if env is None else env
-    out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
-    folders = [
+    if sys.platform == "win32":
+        # Windows spells some names in mixed case (SystemRoot, ComSpec).
+        keep = {k.upper() for k in _ENV_KEEP | _WINDOWS_ENV_KEEP}
+        out = {k: v for k, v in env.items() if k.upper() in keep or k.startswith("LC_")}
+    else:
+        out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    # Folders the CLI lives in pass the trust check. System folders (and
+    # Node.js on Windows) are fixed OS locations, like /usr/bin on macOS;
+    # Windows' profile rule cannot hold for them, so they are kept as they are.
+    candidates = [
         os.path.dirname(codex),
         os.path.dirname(os.path.realpath(codex)),
         *_candidate_dirs(home or Path.home()),
-        *_SYSTEM_PATH,
     ]
+    system = [*_system_path(env), *_node_dirs(env)]
+    entries = [(f, True) for f in candidates] + [(f, sys.platform != "win32") for f in system]
     path: list[str] = []
-    for f in folders:
-        if f not in path and os.path.isdir(f) and _safe_owner(Path(f)):
-            path.append(f)
+    seen: set[str] = set()
+    for f, needs_trust in entries:
+        key = os.path.normcase(os.path.normpath(f))
+        if key in seen or not os.path.isdir(f):
+            continue
+        if needs_trust and not _safe_owner(Path(f)):
+            continue
+        seen.add(key)
+        path.append(f)
     out["PATH"] = os.pathsep.join(path)
     return out
 
@@ -380,6 +646,11 @@ def mcp_server_names(codex: str, run: Callable[..., Any] = _run, flags: Sequence
     return names
 
 
+def _is_batch(codex: str) -> bool:
+    """Windows: `codex` is a batch shim (`codex.cmd` or `.bat`, as npm installs it)."""
+    return sys.platform == "win32" and codex.lower().endswith((".cmd", ".bat"))
+
+
 def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
     """The locked-down `codex app-server` command line. Raises ProviderError when
     this Codex cannot be locked down (fail closed)."""
@@ -394,7 +665,11 @@ def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
     names = mcp_server_names(codex, run, flags)
     if names is None:
         raise ProviderError(MCP_LIST_FAILED)
-    argv = [codex, "app-server", *flags, "-c", 'web_search="disabled"']
+    # npm's `codex.cmd` runs through cmd.exe, which strips `"` from an
+    # argument; a TOML literal string in single quotes is the same value and
+    # survives cmd.exe.
+    web_search = "web_search='disabled'" if _is_batch(codex) else 'web_search="disabled"'
+    argv = [codex, "app-server", *flags, "-c", web_search]
     for name in names:  # every server, also those already off: the override is what we can prove
         if not _BARE_KEY.match(name):
             raise ProviderError(

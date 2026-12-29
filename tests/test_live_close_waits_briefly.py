@@ -21,10 +21,11 @@ def test_a_pump_that_ignores_the_cancellation_does_not_hold_the_stop():
         s, _ = local_session()
         await s.live_start()
         agent = s.live
-        released = asyncio.Event()
+        released, entered = asyncio.Event(), asyncio.Event()
 
         async def deaf(pcm, rate):
             # A send that will not come back, and that swallows the cancellation.
+            entered.set()
             try:
                 await released.wait()
             except asyncio.CancelledError:
@@ -32,15 +33,15 @@ def test_a_pump_that_ignores_the_cancellation_does_not_hold_the_stop():
 
         agent.backend.send_audio = deaf
         agent.feed_audio(tone(0.1))
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(entered.wait(), 30)  # the pump is inside the stalled send
         try:
-            await asyncio.wait_for(s.live_stop(), 6)  # a stop that waits for the pump never returns
+            await asyncio.wait_for(s.live_stop(), 30)  # a stop that waits for the pump never returns
         finally:
             released.set()
             await asyncio.sleep(0.05)
         assert s.live is None
 
-    asyncio.run(asyncio.wait_for(run(), 12))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_a_normal_close_still_stops_every_pump():
@@ -52,7 +53,7 @@ def test_a_normal_close_still_stops_every_pump():
         assert all(t.done() for t in agent.loops)
         assert s.live is None
 
-    asyncio.run(asyncio.wait_for(run(), 5))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_a_pump_that_fails_after_the_stop_is_retrieved():
@@ -62,9 +63,10 @@ def test_a_pump_that_fails_after_the_stop_is_retrieved():
         s, _ = local_session()
         await s.live_start()
         agent = s.live
-        released = asyncio.Event()
+        released, entered = asyncio.Event(), asyncio.Event()
 
         async def late_failure(pcm, rate):
+            entered.set()
             try:
                 await released.wait()
             except asyncio.CancelledError:
@@ -73,13 +75,13 @@ def test_a_pump_that_fails_after_the_stop_is_retrieved():
 
         agent.backend.send_audio = late_failure
         agent.feed_audio(tone(0.1))
-        await asyncio.sleep(0.05)
-        await asyncio.wait_for(s.live_stop(), 6)  # a stop that waits for the pump never returns
+        await asyncio.wait_for(entered.wait(), 30)
+        await asyncio.wait_for(s.live_stop(), 30)  # a stop that waits for the pump never returns
         released.set()
         await asyncio.sleep(0.1)
         assert seen == [], seen
 
-    asyncio.run(asyncio.wait_for(run(), 12))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_an_event_pump_left_behind_never_acts_after_the_close():
@@ -90,10 +92,11 @@ def test_an_event_pump_left_behind_never_acts_after_the_close():
 
     async def run():
         s, _ = local_session()
-        released = asyncio.Event()
+        released, entered = asyncio.Event(), asyncio.Event()
         acted = []
 
         async def deaf_events():
+            entered.set()
             try:
                 await released.wait()
             except asyncio.CancelledError:
@@ -110,17 +113,17 @@ def test_an_event_pump_left_behind_never_acts_after_the_close():
         agent = s.live
         agent.backend.events = deaf_events
         agent.loops[0].cancel()  # the fixture pump, replaced by the deaf one
-        agent.loops[0] = asyncio.create_task(agent._events())
-        await asyncio.sleep(0.05)
-        await asyncio.wait_for(s.live_stop(), 6)
+        pump = agent.loops[0] = asyncio.create_task(agent._events())
+        await asyncio.wait_for(entered.wait(), 30)
+        await asyncio.wait_for(s.live_stop(), 30)
         assert s.live is None and agent.closed
         released.set()
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(pump, 30)  # the late events are delivered and ignored
         assert acted == []
         assert not agent.tasks
         assert {"after_close": "act"} in [{k: v for k, v in e.items() if k != "t"} for e in agent.trace]
 
-    asyncio.run(asyncio.wait_for(run(), 12))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_a_tool_that_starts_after_the_close_does_not_act():
@@ -140,7 +143,7 @@ def test_a_tool_that_starts_after_the_close_does_not_act():
         assert (await agent.tool_draw(["dot 10 10"]))["ok"] is False
         assert acted == []
 
-    asyncio.run(asyncio.wait_for(run(), 5))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_the_bound_still_cancels_tools_lets_go_of_the_turn_and_closes_the_backend():
@@ -150,10 +153,11 @@ def test_the_bound_still_cancels_tools_lets_go_of_the_turn_and_closes_the_backen
         s, _ = local_session()
         await s.live_start()
         agent = s.live
-        released = asyncio.Event()
+        released, entered = asyncio.Event(), asyncio.Event()
         closed = []
 
         async def deaf(pcm, rate):
+            entered.set()
             try:
                 await released.wait()
             except asyncio.CancelledError:
@@ -168,6 +172,7 @@ def test_the_bound_still_cancels_tools_lets_go_of_the_turn_and_closes_the_backen
         agent.backend.send_audio = deaf
         agent.backend.close = close
         agent.feed_audio(tone(0.1))
+        await asyncio.wait_for(entered.wait(), 30)
         holding = asyncio.Event()
 
         async def tool():
@@ -181,7 +186,7 @@ def test_the_bound_still_cancels_tools_lets_go_of_the_turn_and_closes_the_backen
         await holding.wait()
         assert s.acting
         try:
-            await asyncio.wait_for(s.live_stop(), 6)
+            await asyncio.wait_for(s.live_stop(), 30)
             await asyncio.sleep(0)
             assert t.cancelled()
             assert not s.acting and s.acting_owner is None
@@ -190,4 +195,4 @@ def test_the_bound_still_cancels_tools_lets_go_of_the_turn_and_closes_the_backen
             released.set()
             await asyncio.sleep(0.05)
 
-    asyncio.run(asyncio.wait_for(run(), 12))
+    asyncio.run(asyncio.wait_for(run(), 30))

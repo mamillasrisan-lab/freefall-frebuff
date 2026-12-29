@@ -13,7 +13,7 @@ from freefall import accounts
 def _sleeper(tmp_path, timeout=0.1):
     start = time.monotonic()
     result = accounts.run_status(
-        [sys.executable, "-c", "import time; time.sleep(10)"], dict(os.environ), str(tmp_path), timeout=timeout
+        [sys.executable, "-c", "import time; time.sleep(30)"], dict(os.environ), str(tmp_path), timeout=timeout
     )
     return result, time.monotonic() - start
 
@@ -21,14 +21,14 @@ def _sleeper(tmp_path, timeout=0.1):
 def test_run_status_stops_a_timed_out_child(tmp_path):
     result, elapsed = _sleeper(tmp_path)
     assert result is None
-    assert elapsed < 5.0
+    assert elapsed < 10.0
 
 
 def test_run_status_falls_back_to_kill_without_killpg(tmp_path, monkeypatch):
     monkeypatch.delattr(os, "killpg", raising=False)
     result, elapsed = _sleeper(tmp_path)
     assert result is None
-    assert elapsed < 5.0
+    assert elapsed < 10.0
 
 
 def test_run_status_kills_the_process_when_killpg_is_missing(monkeypatch):

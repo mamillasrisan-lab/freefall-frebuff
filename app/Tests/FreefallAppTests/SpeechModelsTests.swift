@@ -24,8 +24,11 @@ import Testing
         return m
     }
 
+    /// Only a guard against a hang: the tool runs off the main thread, so a
+    /// stalled runner just makes these waits longer.
     func wait(_ m: SpeechModels, until done: @escaping () -> Bool) async {
-        for _ in 0..<500 where !done() { try? await Task.sleep(nanoseconds: 20_000_000) }
+        let end = Date().addingTimeInterval(30)
+        while !done() && Date() < end { try? await Task.sleep(nanoseconds: 20_000_000) }
     }
 
     @Test func installReportsProgressAndHandsBackTheReadyModel() async throws {
@@ -40,7 +43,8 @@ import Testing
         #expect(m.state("parakeet:v3") == .missing)
         var picked: String?
         // The status run may still be finishing: one tool at a time, so retry until it is accepted.
-        for _ in 0..<250 where m.working == nil && picked == nil {
+        let end = Date().addingTimeInterval(30)
+        while m.working == nil && picked == nil && Date() < end {
             m.install("parakeet:v3") { picked = "parakeet:v3" }
             if m.working == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
         }

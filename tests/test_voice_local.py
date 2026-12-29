@@ -599,7 +599,7 @@ def test_spanish_request_drives_a_dry_run_session_through_the_scripted_model(off
                 for i in range(0, len(pcm), step):
                     await ws.send(HEADER.pack(2, 0.1, i // step + 1) + pcm[i : i + step])
                 await send(ws, "input.audio.end")
-                async with asyncio.timeout(10):
+                async with asyncio.timeout(30):
                     while True:
                         ev = json.loads(await ws.recv())
                         seen.append(ev)

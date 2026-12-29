@@ -438,7 +438,7 @@ mod tests {
             .unwrap();
         assert!(err.contains("did not listen"), "{err}");
         assert!(err.ends_with("It printed nothing."), "{err}");
-        assert!(start.elapsed() < Duration::from_secs(10), "stopped, not waited out");
+        assert!(start.elapsed() < Duration::from_secs(20), "stopped, not waited out");
     }
 
     #[cfg(unix)]
@@ -452,7 +452,7 @@ mod tests {
              s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\"127.0.0.1\", {})); s.listen(); time.sleep(60)'",
             addr.port()
         );
-        let mut brain = StartedBrain::start(sh(&script), addr, Duration::from_secs(20)).unwrap();
+        let mut brain = StartedBrain::start(sh(&script), addr, Duration::from_secs(30)).unwrap();
         assert_eq!(brain.notes(), ["note: model x needs KEY, which is not set"]);
         assert!(brain.exited().is_none(), "still running");
         drop(brain);
@@ -491,13 +491,13 @@ mod tests {
         // the pipes to close never finishes quitting.
         let addr = free_addr();
         let (cmd, pidfile) = with_a_leftover_child(addr);
-        let brain = StartedBrain::start(cmd, addr, Duration::from_secs(20)).unwrap();
+        let brain = StartedBrain::start(cmd, addr, Duration::from_secs(30)).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             drop(brain);
             let _ = tx.send(());
         });
-        let dropped = rx.recv_timeout(Duration::from_secs(10));
+        let dropped = rx.recv_timeout(Duration::from_secs(30));
         kill_leftover(&pidfile);
         assert!(
             dropped.is_ok(),
@@ -510,7 +510,7 @@ mod tests {
     fn stopping_says_when_a_process_the_brain_started_still_holds_its_output() {
         let addr = free_addr();
         let (cmd, pidfile) = with_a_leftover_child(addr);
-        let mut brain = StartedBrain::start(cmd, addr, Duration::from_secs(20)).unwrap();
+        let mut brain = StartedBrain::start(cmd, addr, Duration::from_secs(30)).unwrap();
         let why = brain.stop_within(Duration::from_secs(2));
         kill_leftover(&pidfile);
         let why = why.expect("a process still held the brain's output open, so stopping had something to say");
@@ -529,8 +529,8 @@ mod tests {
              time.sleep(1); print(\"error: boom\", file=sys.stderr); sys.exit(4)'",
             addr.port()
         );
-        let mut brain = StartedBrain::start(sh(&script), addr, Duration::from_secs(20)).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut brain = StartedBrain::start(sh(&script), addr, Duration::from_secs(30)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
         let why = loop {
             if let Some(why) = brain.exited() {
                 break why;

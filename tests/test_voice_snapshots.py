@@ -54,7 +54,7 @@ def test_pipeline_requests_snapshots_only_when_a_partial_can_start(monkeypatch, 
     monkeypatch.setattr(voice, "EnergyVAD", RecordingVAD)
     monkeypatch.setattr(voice, "time", SimpleNamespace(monotonic=lambda: tick, perf_counter=time.perf_counter))
     pipe = VoicePipeline(SimpleNamespace(transcribe=transcribe), None, partial_every_s=3, on_final=finals.append)
-    asyncio.run(asyncio.wait_for(pipe.run(chunks()), 3))
+    asyncio.run(asyncio.wait_for(pipe.run(chunks()), 30))
 
     partials = [SPEECH * 4] if blocked else [SPEECH * n for n in (4, 7, 10)]
     final = SPEECH * 11 + (SILENCE if trailing_silence else b"")

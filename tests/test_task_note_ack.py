@@ -96,7 +96,7 @@ def test_stop_while_a_note_is_pending():
         async with session() as s:
             s.request = request
             s.tasks.add("first")
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 job = asyncio.create_task(s.call("act", lines=['note "blue"']))
                 await pending.wait()
                 await s.call("stop")

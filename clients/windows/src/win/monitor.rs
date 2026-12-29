@@ -24,6 +24,10 @@ static SINK: OnceLock<Mutex<Option<Sender<UserEvent>>>> = OnceLock::new();
 /// Set when GetMessageW fails on the hook thread (the hooks are gone).
 static LOST: AtomicBool = AtomicBool::new(false);
 static CLOCK: OnceLock<Instant> = OnceLock::new();
+/// Ctrl+Alt+Space presses seen by the keyboard hook (voice mode). The voice
+/// loop polls this count next to the session's Esc twice.
+static HOTKEYS: AtomicU64 = AtomicU64::new(0);
+static VOICE_KEY: Mutex<hooks::VoiceHotkey> = Mutex::new(hooks::VoiceHotkey::new());
 
 fn now() -> f64 {
     CLOCK.get_or_init(Instant::now).elapsed().as_secs_f64()
@@ -44,6 +48,11 @@ pub fn user_input_count() -> u64 {
     USER_INPUT.load(Ordering::SeqCst)
 }
 
+/// How many times the user pressed Ctrl+Alt+Space since the monitor started.
+pub fn hotkey_count() -> u64 {
+    HOTKEYS.load(Ordering::SeqCst)
+}
+
 fn forward(e: Option<UserEvent>) {
     if let Some(e) = &e
         && hooks::counts_as_user_input(e)
@@ -62,7 +71,13 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        forward(hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, now()));
+        let wparam = wparam.0 as u32;
+        forward(hooks::keyboard(wparam, k.vkCode, k.dwExtraInfo, now()));
+        if let Ok(mut key) = VOICE_KEY.lock()
+            && key.feed(wparam, k.vkCode, k.dwExtraInfo)
+        {
+            HOTKEYS.fetch_add(1, Ordering::SeqCst);
+        }
     }
     // SAFETY: always pass the event on; the monitor never swallows input.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -91,6 +106,9 @@ impl Monitor {
         let sink = SINK.get_or_init(|| Mutex::new(None));
         *sink.lock().map_err(|_| "monitor: poisoned")? = Some(tx);
         LOST.store(false, Ordering::SeqCst);
+        if let Ok(mut key) = VOICE_KEY.lock() {
+            key.reset();
+        }
         now();
         let (ready_tx, ready_rx) = channel::<Result<u32, String>>();
         let handle = std::thread::Builder::new()
@@ -262,7 +280,7 @@ mod tests {
         assert_ne!(user_input_count(), u64::MAX, "the count is back after the report");
         // Drop takes the hooks off and joins the hook thread.
         drop(monitor);
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while thread_active(tid) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }

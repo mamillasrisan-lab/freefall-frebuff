@@ -81,14 +81,14 @@ async def run(mode, observed, monkeypatch):
                 **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[0, 0])],
             )
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 while not hub.sessions:
                     await asyncio.sleep(0.01)
             await frame(ws, "white")
             s = next(iter(hub.sessions))
             await s.ring.wait_first()
             await send(ws, "input.text.append", text="switch to safari")
-            async with asyncio.timeout(10):
+            async with asyncio.timeout(30):
                 while s.job is None:
                     await asyncio.sleep(0.01)
                 while not s.job.done():
