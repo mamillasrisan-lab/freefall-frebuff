@@ -63,7 +63,7 @@ def _pytest(tmp_path, test: str, **env) -> tuple[subprocess.CompletedProcess, fl
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=90,
+        timeout=60,
         env={**os.environ, "PYTHONPATH": str(Path(__file__).parent), **env},
     )
     return out, time.monotonic() - started
@@ -74,10 +74,10 @@ def test_a_hung_test_stops_the_run_with_its_traceback(tmp_path):
         import time
 
         def test_waits_forever():
-            time.sleep(60)
+            time.sleep(600)
         """
     out, took = _pytest(tmp_path, test, FREEFALL_TEST_TIMEOUT_S="1")
-    assert took < 40
+    assert took < 90
     assert out.returncode != 0
     assert "Timeout" in out.stderr and "test_waits_forever" in out.stderr, out.stderr[-2000:]
 

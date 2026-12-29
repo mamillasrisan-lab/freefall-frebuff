@@ -606,7 +606,7 @@ mod tests {
 
     fn stops_within(c: &mut Client<MemTransport>) -> bool {
         use freefall_client_core::safety::Decision;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             if c.poll_user().unwrap() == Decision::KillAll {
                 return c.stopped();

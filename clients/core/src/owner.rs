@@ -350,7 +350,7 @@ mod tests {
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
-        let wait = Duration::from_secs(2);
+        let wait = Duration::from_secs(30);
         let empty = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         assert_eq!(listener(empty, wait), Listener::Nothing);
 

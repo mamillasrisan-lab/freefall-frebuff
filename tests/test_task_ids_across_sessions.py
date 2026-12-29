@@ -63,10 +63,9 @@ async def app_session(hub, tmp, name):
         await until(ws, "session.created", brain="freefall/0.2")
         (s,) = set(hub.sessions) - before
         yield ws, s
-    for _ in range(100):  # the brain drops the session when the socket closes
-        if s not in hub.sessions:
-            break
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(30):  # the brain drops the session when the socket closes
+        while s in hub.sessions:
+            await asyncio.sleep(0.01)
     assert s not in hub.sessions
 
 

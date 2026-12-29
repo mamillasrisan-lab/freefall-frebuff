@@ -249,7 +249,7 @@ def test_brain_exits_when_the_app_closes_its_stdin(monkeypatch):
     exit_with_app(os.fdopen(r, "rb"))
     assert not fired.wait(0.2)  # the app is still there
     os.close(w)  # the app went away
-    assert fired.wait(2)
+    assert fired.wait(30)
 
 
 def test_serve_parser_accepts_provider_flags():
@@ -298,7 +298,7 @@ def test_demo_runs_end_to_end_in_dry_run():
                 await ws.send(_frame())
                 await _send(ws, "input.text.append", text="show me a dry run")
                 lines, said = [], []
-                async with asyncio.timeout(10):
+                async with asyncio.timeout(30):
                     while True:
                         ev = json.loads(await ws.recv())
                         d = ev["data"]
@@ -336,7 +336,7 @@ async def _session(cfg, mode):
                 **owner_fields(),
             )
             await ws.send(_frame())
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 while not hub.sessions:
                     await asyncio.sleep(0.01)
             yield ws, next(iter(hub.sessions))
@@ -349,7 +349,7 @@ def test_scripted_model_never_acts_outside_dry_run(mode):
     async def run():
         async with _session(Config(provider="fake:demo", decider="local"), mode) as (ws, s):
             await _send(ws, "input.text.append", text="hi")
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 while True:
                     ev = json.loads(await ws.recv())
                     assert ev["type"] != "computer.commands", ev

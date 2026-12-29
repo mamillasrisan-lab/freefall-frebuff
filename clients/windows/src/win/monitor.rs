@@ -280,7 +280,7 @@ mod tests {
         assert_ne!(user_input_count(), u64::MAX, "the count is back after the report");
         // Drop takes the hooks off and joins the hook thread.
         drop(monitor);
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while thread_active(tid) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }

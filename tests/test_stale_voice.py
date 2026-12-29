@@ -44,7 +44,7 @@ def test_late_partial_cannot_emit_an_intent_after_final():
             stt.resume.set()
 
         pipeline = VoicePipeline(stt, None, partial_every_s=0, on_intent=intents.append, on_final=finals.append)
-        events = await asyncio.wait_for(pipeline.run(chunks()), 3)
+        events = await asyncio.wait_for(pipeline.run(chunks()), 30)
         assert finals == intents == ["the final verified transcript"]
         assert [event.kind for event in events] == ["final"]
 
@@ -63,7 +63,7 @@ def test_input_failure_cancels_pending_partial():
 
         pipeline = VoicePipeline(stt, None, partial_every_s=0)
         with pytest.raises(OSError, match="synthetic input failure"):
-            await asyncio.wait_for(pipeline.run(chunks()), 3)
+            await asyncio.wait_for(pipeline.run(chunks()), 30)
         assert stt.cancelled.is_set()
 
     asyncio.run(scenario())
@@ -95,7 +95,7 @@ def test_running_intent_callback_can_receive_final_before_finishing():
             on_intent=on_intent,
             on_final=lambda _text: final_seen.set(),
         )
-        await asyncio.wait_for(pipeline.run(chunks()), 3)
+        await asyncio.wait_for(pipeline.run(chunks()), 30)
         assert intent_done.is_set()
 
     asyncio.run(scenario())

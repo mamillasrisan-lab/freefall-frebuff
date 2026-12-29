@@ -54,14 +54,14 @@ def test_live_and_planner_wait_on_the_same_store():
         initial = table(FIELD, seq=1)
         store.put(initial)
         live = [asyncio.create_task(store.next_table(initial)) for _ in range(2)]
-        planner = asyncio.create_task(store.wait_for(2, W, H, timeout=5))
+        planner = asyncio.create_task(store.wait_for(2, W, H, timeout=30))
         await asyncio.sleep(0)
         store.receive(dict(table="t1", frame_seq=2, frame=[W, H], unchanged=True))
-        assert await asyncio.wait_for(planner, 2) is initial
+        assert await asyncio.wait_for(planner, 30) is initial
         assert not any(t.done() for t in live)
         updated = table(FIELD, SEARCH, table="t2", seq=3)
         store.put(updated)
-        assert await asyncio.wait_for(asyncio.gather(*live), 2) == [updated, updated]
+        assert await asyncio.wait_for(asyncio.gather(*live), 30) == [updated, updated]
 
     asyncio.run(run())
 
@@ -159,7 +159,7 @@ def test_store_waits_for_a_table_of_the_frame():
         assert await s.wait_for(5, W, H, timeout=0.05) is None  # nothing received: no wait
         s.put(table(FIELD, seq=4))
         late = asyncio.get_running_loop().call_later(0.05, s.put, table(SEARCH, table="t2", seq=5))
-        got = await s.wait_for(5, W, H, timeout=1)
+        got = await s.wait_for(5, W, H, timeout=30)
         assert got.table == "t2"
         assert await s.wait_for(9, 999, H, timeout=0.01) is None  # another frame size
         late.cancel()

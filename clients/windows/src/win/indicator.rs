@@ -265,7 +265,7 @@ mod tests {
         let indicator = Indicator::start().unwrap();
         assert!(!indicator.is_visible(), "hidden when created");
         let wait_visible = |want: bool| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
             while indicator.is_visible() != want && std::time::Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
             }

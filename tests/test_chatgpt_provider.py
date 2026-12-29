@@ -702,7 +702,7 @@ def test_a_cancel_that_lands_as_a_message_arrives_still_cancels_the_turn():
         client._threads["T"].put_nowait(note("turn/completed", turn={"id": "U", "status": "completed"}))
         assert task.cancel()
         try:
-            await asyncio.wait_for(task, 5)
+            await asyncio.wait_for(task, 30)
             outcome["result"] = "finished"
         except asyncio.CancelledError:
             outcome["result"] = "cancelled"
@@ -729,7 +729,7 @@ def test_any_other_tool_stops_the_step_and_interrupts_codex(item):
         with pytest.raises(ProviderError, match="does not allow"):
             async for _ in p.stream(MSGS):
                 pass
-        await asyncio.sleep(0.05)  # let the fire-and-forget interrupt go out
+        await asyncio.sleep(0)  # one loop turn lets the fire-and-forget interrupt go out
 
     _, t = run_memory(turn, consume)
     assert {"method": "turn/interrupt", "id": t.sent[-1]["id"], "params": {"threadId": "T", "turnId": "U"}} in t.sent
@@ -822,7 +822,7 @@ def test_stopping_mid_turn_interrupts_codex():
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)  # let the fire-and-forget interrupt go out
         return first
 
     first, t = run_memory(turn, consume)
@@ -880,7 +880,14 @@ def test_a_hung_turn_times_out_and_is_interrupted(codex, monkeypatch):
             with pytest.raises(ProviderError, match="longer than"):
                 async for _ in p.stream(MSGS):
                     pass
-            await asyncio.sleep(0.3)
+            async with asyncio.timeout(30):
+                while True:
+                    try:
+                        if any(e.get("in", {}).get("method") == "turn/interrupt" for e in codex.entries()):
+                            break
+                    except ValueError:  # the stub may be mid-write
+                        pass
+                    await asyncio.sleep(0.01)
         finally:
             await chatgpt.close_all()
 
@@ -955,7 +962,7 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
                     )
                     await ws.send(jpeg_frame())
                     await send(ws, "input.text.append", text="open a new Safari tab")
-                    async with asyncio.timeout(15):
+                    async with asyncio.timeout(30):
                         while True:
                             ev = json.loads(await ws.recv())
                             events.append(ev)

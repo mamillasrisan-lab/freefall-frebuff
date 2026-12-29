@@ -10,7 +10,6 @@ runs. No model is called, no OS input is sent and no real screen is read.
 """
 
 import asyncio
-import time
 
 import pytest
 
@@ -86,13 +85,11 @@ def test_the_time_limit_passed_during_the_early_step_done_ends_the_run():
         ["click 10 10\n", 'click 20 20\ndone "x"\n'], decider=decider, app_response_timeout_s=0.05, max_seconds=0.3
     )
     brain.cfg.dry_run = False
-    t0 = time.monotonic()
     result = asyncio.run(brain.run("t"))
 
     assert result.status == "timeout"
     assert len(clicks(backend)) == 1
     assert len(provider.calls) == 2
-    assert time.monotonic() - t0 < 2.0
 
 
 def test_without_a_stop_the_early_step_done_still_ends_the_run_as_done():

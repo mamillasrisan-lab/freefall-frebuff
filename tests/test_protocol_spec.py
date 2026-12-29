@@ -210,7 +210,7 @@ async def client_says(s: Session, kind: str, sent: list, **data):
 
 async def drive(s: Session, ws: FakeWS, sent: list, done) -> None:
     """Answer the brain like a dry-run client until `done(event)`."""
-    async with asyncio.timeout(15):
+    async with asyncio.timeout(30):
         while True:
             ev = await ws.queue.get()
             d = ev["data"]

@@ -298,7 +298,7 @@ def test_guard_failure_mid_run_has_its_own_error_and_drops_queued_lines():
 
     async def go():
         async with dexter(steps) as (fake, connect):
-            p = DexterPointer("ws://127.0.0.1:8770/ws", guard=guard, max_seconds=3, connect=connect)
+            p = DexterPointer("ws://127.0.0.1:8770/ws", guard=guard, max_seconds=30, connect=connect)
             return await p.point("Click OK", frames=ring, dispatch=dispatch)
 
     result = asyncio.run(go())
@@ -418,7 +418,7 @@ def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
                 await send(
                     ws, "session.create", mode="background", modes=["dry-run", "background"], target_app="FixtureApp"
                 )
-                async with asyncio.timeout(3):
+                async with asyncio.timeout(30):
                     while json.loads(await ws.recv())["type"] != "session.created":
                         pass
                 await ws.send(HEADER.pack(1, 0.5, 17) + masked_jpeg())
@@ -427,7 +427,7 @@ def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
                 assert s.target_app == "FixtureApp" and s.mode == "background"
                 work = asyncio.create_task(s.call("act", lines=['point "Click the Search button"']))
                 sent, safety = [], 0
-                async with asyncio.timeout(5):
+                async with asyncio.timeout(30):
                     while not work.done():
                         try:
                             event = json.loads(await asyncio.wait_for(ws.recv(), 0.2))

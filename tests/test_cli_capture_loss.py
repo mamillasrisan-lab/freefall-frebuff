@@ -51,7 +51,7 @@ def test_capture_loss(monkeypatch, tmp_path, capsys, when):
         if len(turns) == 1 and when != "startup":
             yield "hold shift\n"
             # If capture blindly retries, let the model try the stale click.
-            async with asyncio.timeout(2):
+            async with asyncio.timeout(30):
                 while len(recorder.posted) < 2 and not retried.is_set():
                     await asyncio.sleep(0.005)
             if when == "between turns":

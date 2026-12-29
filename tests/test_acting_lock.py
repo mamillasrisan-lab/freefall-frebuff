@@ -71,7 +71,7 @@ def test_another_process_holds_it_until_it_dies():
             holder.kill()
         else:  # no clean exit: the OS lets go of the lock
             os.kill(int(pid), getattr(signal, "SIGKILL", signal.SIGTERM))
-        holder.wait(10)
+        holder.wait(30)
     with acting.acting():
         pass
 
@@ -147,7 +147,7 @@ def test_insert_says_another_agent_is_acting():
                 assert "acting on this computer" in (await until(ws, "error", code="agent_acting"))["message"]
                 # The app still gets the insert error that closes its "Inserting" note.
                 await until(ws, "error", code="insert")
-                assert await asyncio.wait_for(s.job, 3) == []
+                assert await asyncio.wait_for(s.job, 30) == []
                 assert not s.acted
 
     asyncio.run(run())

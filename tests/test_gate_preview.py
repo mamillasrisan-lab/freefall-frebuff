@@ -31,7 +31,7 @@ async def run_task(mode="dry-run", approve=True, stop_when=None):
         await send(ws, "input.text.append", text="do the task")
         declined_at = None
         loop = asyncio.get_running_loop()
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(30):
             while declined_at is None or loop.time() < declined_at + 0.5:
                 try:
                     raw = await asyncio.wait_for(ws.recv(), 0.1)

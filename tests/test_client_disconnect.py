@@ -9,7 +9,6 @@ have had immediately.
 """
 
 import asyncio
-import time
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,16 +27,15 @@ def session():
 @pytest.mark.parametrize(("kind", "timeout"), [("computer.commands", 30), ("ax.query", 2), ("computer.confirm", 60)])
 def test_a_wait_ends_when_the_client_disconnects(session, kind, timeout):
     async def run():
-        started = time.monotonic()
         waiter = asyncio.create_task(session.request("k1", kind, timeout, cmds=[]))
-        await asyncio.sleep(0.05)  # the request is out and waiting
+        await asyncio.sleep(0)  # the request is out and waiting
         await session.close()
-        result = await asyncio.wait_for(waiter, 1.0)
-        return result, time.monotonic() - started
+        await asyncio.sleep(0)  # let the waiter resume
+        assert waiter.done()  # ended by the close, not by its timeout
+        return await asyncio.wait_for(waiter, 30)
 
-    result, elapsed = asyncio.run(run())
+    result = asyncio.run(run())
     assert result is None  # no answer arrived, and none will
-    assert elapsed < 1.0  # not the 2 s, 30 s or 60 s it used to wait
 
 
 def test_a_wait_that_already_has_its_answer_is_left_alone(session):
@@ -46,6 +44,6 @@ def test_a_wait_that_already_has_its_answer_is_left_alone(session):
         await asyncio.sleep(0.05)
         session.resolve("k2", {"ok": True})
         await session.close()
-        return await asyncio.wait_for(waiter, 1.0)
+        return await asyncio.wait_for(waiter, 30)
 
     assert asyncio.run(run()) == {"ok": True}

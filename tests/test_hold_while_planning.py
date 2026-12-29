@@ -79,7 +79,7 @@ async def run_task(ws, s, model, monkeypatch, **cfg):
 
     serving = asyncio.create_task(serve())
     try:
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(30):
             await s.job
             await asyncio.sleep(0.05)
     finally:

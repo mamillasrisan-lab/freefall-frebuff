@@ -45,7 +45,7 @@ async def run_task(monkeypatch, script, task="Safari, open YouTube", max_turns=4
         s.cfg.provider = "openai:gpt-test"
         s.cfg.max_turns = max_turns
         await send(ws, "input.text.append", text=task)
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(30):
             while state is None:
                 event = json.loads(await ws.recv())
                 kind, data = event["type"], event["data"]

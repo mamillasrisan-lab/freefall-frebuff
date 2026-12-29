@@ -440,7 +440,7 @@ async def run_task(monkeypatch, script, platform="macos", reply=None, sent=None,
         await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND))
         await asyncio.sleep(0.05)
         await send(ws, "input.text.append", text="Search for Jev")
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(30):
             while True:
                 event = json.loads(await ws.recv())
                 kind, data = event["type"], event["data"]

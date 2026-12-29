@@ -221,7 +221,7 @@ def test_voice_source_failure_is_reported_not_hung(monkeypatch):
     brain = types.SimpleNamespace()
 
     async def go():
-        return await asyncio.wait_for(cli._voice_start(args, cfg, FakeDecider(), brain, lambda _line: None), 2)
+        return await asyncio.wait_for(cli._voice_start(args, cfg, FakeDecider(), brain, lambda _line: None), 30)
 
     with pytest.raises(RuntimeError, match="live mic needs the voice extra"):
         asyncio.run(go())

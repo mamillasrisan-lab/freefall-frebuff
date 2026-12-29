@@ -208,7 +208,7 @@ def test_login_with_a_line_break_in_one_typed_line_asks(monkeypatch):
 
 async def _next(ws, *kinds):
     """The first event of one of `kinds`: (type, data)."""
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(30):
         while True:
             event = json.loads(await ws.recv())
             if event["type"] in kinds:

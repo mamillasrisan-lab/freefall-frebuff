@@ -25,7 +25,7 @@ fn a_brain_that_stops_reading_ends_the_send_with_a_reason() {
     thread::spawn(move || {
         let mut t = WsTransport::connect_with(
             &format!("ws://127.0.0.1:{port}/v1/session"),
-            Duration::from_secs(1),
+            Duration::from_secs(30),
             Duration::from_secs(1),
         )
         .expect("connect");
@@ -39,7 +39,7 @@ fn a_brain_that_stops_reading_ends_the_send_with_a_reason() {
         let _ = tx.send(None);
     });
 
-    match rx.recv_timeout(Duration::from_secs(15)) {
+    match rx.recv_timeout(Duration::from_secs(60)) {
         Ok(Some(e)) => assert_eq!(e, "the brain stopped reading (write timed out)"),
         Ok(None) => panic!("200 frames of 256 KiB went out with no timeout at all"),
         Err(_) => panic!("send never returned: a brain that stopped reading hung the client"),

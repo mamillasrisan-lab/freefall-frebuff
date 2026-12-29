@@ -71,4 +71,4 @@ def test_mic_reports_failure_before_retry_and_keeps_listening(monkeypatch, trans
             await asyncio.gather(brain._voice_task, return_exceptions=True)
         assert closed.is_set()
 
-    asyncio.run(asyncio.wait_for(run(), 3))
+    asyncio.run(asyncio.wait_for(run(), 30))

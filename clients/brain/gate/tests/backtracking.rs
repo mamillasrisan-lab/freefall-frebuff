@@ -55,7 +55,7 @@ const TRIES: [usize; 3] = [5, 15, 31];
 /// the first round returns at once, so a passing case costs what it did,
 /// and a real super-linear search is caught about as often as before.
 const ROUNDS: u32 = 3;
-const PAUSE: Duration = Duration::from_millis(250);
+const PAUSE: Duration = Duration::from_secs(2);
 
 /// True when `fails` holds on every try of the first round and of at least
 /// one later round.
@@ -130,7 +130,10 @@ fn every_deny_pattern_stays_linear_on_adversarial_repeats() {
             for (name, check) in checks {
                 let label = format!("{name} {prefix:?} + {unit:?}");
                 let text = |n: usize| format!("{prefix}{}", unit.repeat(n));
-                if let Some(&n) = sizes.iter().find(|&&n| ms(check, &text(n), 1) > ABORT_MS) {
+                if let Some(&n) = sizes
+                    .iter()
+                    .find(|&&n| fails_again(|runs| ms(check, &text(n), runs) > ABORT_MS))
+                {
                     slow.push(format!("{label} x {n}: over {ABORT_MS} ms"));
                     continue;
                 }

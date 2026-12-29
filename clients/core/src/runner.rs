@@ -497,7 +497,7 @@ mod tests {
             let (transport, mut brain) = mem_pair();
             let brain_token = token.clone();
             let brain_side = std::thread::spawn(move || {
-                let Ok(Some(Incoming::Text(create))) = brain.recv(Duration::from_secs(5)) else {
+                let Ok(Some(Incoming::Text(create))) = brain.recv(Duration::from_secs(30)) else {
                     panic!("no session.create");
                 };
                 let create: Value = serde_json::from_str(&create).unwrap();
@@ -521,7 +521,7 @@ mod tests {
             let mut cfg = ClientConfig::new("test");
             cfg.owner_token = Some(token.clone());
             let mut c = Client::new(cfg, transport, fakes::backends(None).0);
-            let result = c.start(Duration::from_secs(5)).map(|_| ());
+            let result = c.start(Duration::from_secs(30)).map(|_| ());
             brain_side.join().unwrap();
             result
         };
@@ -542,7 +542,7 @@ mod tests {
         let (transport, mut brain) = mem_pair();
         let brain_token = token.clone();
         let brain_side = std::thread::spawn(move || {
-            let Ok(Some(Incoming::Text(create))) = brain.recv(Duration::from_secs(5)) else {
+            let Ok(Some(Incoming::Text(create))) = brain.recv(Duration::from_secs(30)) else {
                 panic!("no session.create");
             };
             let create: Value = serde_json::from_str(&create).unwrap();
@@ -579,7 +579,7 @@ mod tests {
         cfg.mode = Mode::Background;
         cfg.confirm = crate::safety::ConfirmPolicy::Approve;
         let mut c = Client::new(cfg, transport, backends);
-        let created = c.start(Duration::from_secs(5)).unwrap();
+        let created = c.start(Duration::from_secs(30)).unwrap();
         assert_eq!(created.session, "s_1");
         drop(c);
         let sent = brain_side.join().unwrap();
@@ -615,7 +615,7 @@ mod tests {
         let url = format!("ws://{}/v1/session", listener.local_addr().unwrap());
         let handle = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
             let mut ws = tungstenite::accept(stream).unwrap();
             let mut got = Received {
                 frames: 0,
@@ -760,15 +760,22 @@ mod tests {
     }
 
     /// How often [`ping_brain`] pings, and how long it waits for each pong.
+    /// The timeout is long so a stalled CI runner does not look like a client
+    /// that stopped reading; the consent test below ends the question after a
+    /// number of pings, not after a fixed multiple of this timeout.
     const PING_EVERY: Duration = Duration::from_millis(200);
-    const PONG_WITHIN: Duration = Duration::from_secs(1);
+    const PONG_WITHIN: Duration = Duration::from_secs(10);
 
     /// A brain that, like the Python brain's websockets keepalive (a ping
     /// every 20 s, closed when no pong comes within 20 s), pings every
     /// PING_EVERY once the session exists and closes the session with 1011
     /// when a pong takes longer than PONG_WITHIN. It answers like
     /// [`stub_brain`].
-    fn ping_brain(created: serde_json::Value) -> (String, std::thread::JoinHandle<Pinged>) {
+    fn ping_brain(
+        created: serde_json::Value,
+        pings_seen: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> (String, std::thread::JoinHandle<Pinged>) {
         use crate::protocol::{encode, ev};
         use tungstenite::Message;
         use tungstenite::protocol::CloseFrame;
@@ -790,7 +797,7 @@ mod tests {
             let mut live = false;
             let mut outstanding: Option<Instant> = None;
             let mut last_ping: Option<Instant> = None;
-            let end = Instant::now() + Duration::from_secs(20);
+            let end = Instant::now() + Duration::from_secs(60);
             while Instant::now() < end {
                 match ws.read() {
                     Ok(Message::Binary(_)) => got.frames += 1,
@@ -841,10 +848,12 @@ mod tests {
                 if outstanding.is_none() && last_ping.is_none_or(|t| t.elapsed() >= PING_EVERY) {
                     let _ = ws.send(Message::Ping(Vec::new().into()));
                     got.pings += 1;
+                    pings_seen.store(got.pings, std::sync::atomic::Ordering::SeqCst);
                     outstanding = Some(Instant::now());
                     last_ping = outstanding;
                 }
             }
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
             got
         });
         (url, handle)
@@ -854,17 +863,23 @@ mod tests {
     fn pings_during_a_long_consent_question_keep_the_session_open() {
         // public #2555: on Windows and Linux the session dropped with a
         // keepalive timeout while the consent question waited on stdin
-        // (about 40 s, the brain's 20 s ping plus 20 s timeout). Here the
-        // user takes 4 s, four times the stub brain's 1 s timeout.
+        // (about 40 s, the brain's 20 s ping plus 20 s timeout). The stub
+        // pings every PING_EVERY and closes when a pong takes longer than
+        // PONG_WITHIN. The question lasts until 12 pings were sent, not for a
+        // fixed wall-clock time: a slow runner cannot stretch it past the
+        // stub's timeout by itself.
         let path = consent_file("keepalive");
-        let (url, brain) = ping_brain(anthropic_brain());
-        let a = parse_args(&s(&["--brain", &url, "--text", "hi", "--seconds", "5"])).unwrap();
+        let pings = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (url, brain) = ping_brain(anthropic_brain(), pings.clone(), done.clone());
+        let a = parse_args(&s(&["--brain", &url, "--text", "hi", "--seconds", "30"])).unwrap();
         let gate = consent::Gate::new(
             Some(path.clone()),
             false,
-            Box::new(|_q: &str, idle: &mut dyn FnMut()| {
-                let until = Instant::now() + 4 * PONG_WITHIN;
-                while Instant::now() < until {
+            Box::new(move |_q: &str, idle: &mut dyn FnMut()| {
+                let ordering = std::sync::atomic::Ordering::SeqCst;
+                let deadline = Instant::now() + Duration::from_secs(60);
+                while !done.load(ordering) && pings.load(ordering) < 12 && Instant::now() < deadline {
                     idle();
                     std::thread::sleep(Duration::from_millis(5));
                 }

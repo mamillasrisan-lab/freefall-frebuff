@@ -55,7 +55,7 @@ async def finishes(ws, work, on_frame):
     await answer(ws, command)
     await picture(ws, on_frame + 1, "black")  # the click shows
     await answer(ws, (await until(ws, "computer.commands"))["cmds"][0])  # the done line
-    assert (await asyncio.wait_for(work, 5)).status == "done"
+    assert (await asyncio.wait_for(work, 30)).status == "done"
 
 
 async def refuse_first(ws, line, error):
@@ -111,7 +111,7 @@ def test_no_new_picture_after_a_refused_click_ends_the_task():
             asked = []
             work = asyncio.create_task(planner(s, asked=asked).run("press the button"))
             await refuse_first(ws, "click 10 10", "off_target_window")
-            result = await asyncio.wait_for(work, 8)
+            result = await asyncio.wait_for(work, 30)
             assert result.status == "stopped" and result.summary == "no fresh frame"
             assert len(asked) == 1
 
@@ -135,7 +135,7 @@ def test_a_click_that_ran_after_a_refusal_is_a_plain_repeat_again():
             last = (await until(ws, "computer.commands"))["cmds"][0]
             assert last["line"] == 'done "ok"'
             await answer(ws, last)
-            assert (await asyncio.wait_for(work, 12)).summary != "command failed or denied"
+            assert (await asyncio.wait_for(work, 30)).summary != "command failed or denied"
 
     asyncio.run(run())
 
@@ -202,7 +202,7 @@ def test_a_window_that_stays_away_ends_the_task_with_the_reason():
         async with client("background", target_app="FixtureApp", platform="windows") as (ws, s):
             work = asyncio.create_task(planner(s, limit=0.3).run("press the button"))
             await state(ws, frames_held=AWAY)
-            result = await asyncio.wait_for(work, 5)
+            result = await asyncio.wait_for(work, 30)
             assert result.status == "error" and AWAY in result.error
 
     asyncio.run(run())
@@ -253,7 +253,7 @@ def test_the_mac_app_and_drive_stop_as_before(monkeypatch, platform, mode, error
             s.cfg.provider = "openrouter:test/planner"  # Drive takes no scripted planner; the model is still the fake
             work = asyncio.create_task(planner(s).run("press the button"))
             await answer(ws, (await until(ws, "computer.commands"))["cmds"][0], error)
-            assert (await asyncio.wait_for(work, 5)).status == "stopped"
+            assert (await asyncio.wait_for(work, 30)).status == "stopped"
 
     asyncio.run(run())
 
@@ -264,6 +264,6 @@ def test_a_drag_or_an_unknown_error_still_stops_the_task(line, error):
         async with client("background", target_app="FixtureApp", platform="windows") as (ws, s):
             work = asyncio.create_task(planner(s, line).run("move the slider"))
             await answer(ws, (await until(ws, "computer.commands"))["cmds"][0], error)
-            assert (await asyncio.wait_for(work, 5)).status == "stopped"
+            assert (await asyncio.wait_for(work, 30)).status == "stopped"
 
     asyncio.run(run())

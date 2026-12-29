@@ -119,7 +119,7 @@ fn fixture_with(args: &[&str]) -> Fixture {
         .spawn()
         .expect("start the fixture");
     let out = lines(&mut child);
-    let ready = out.recv_timeout(Duration::from_secs(10)).expect("fixture not ready");
+    let ready = out.recv_timeout(Duration::from_secs(30)).expect("fixture not ready");
     let pid = ready
         .strip_prefix("ready pid=")
         .and_then(|p| p.parse().ok())
@@ -198,7 +198,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     win::init().unwrap();
     let fx = fixture();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let target = loop {
         match win::find_target("freefall-fixture") {
             Ok(t) => break t,
@@ -232,9 +232,9 @@ fn private_background_session_types_and_presses_through_ui_automation() {
         name: "freefall-fixture".into(),
     };
     assert_eq!(cfg.platform.as_deref(), Some("windows"));
-    let t = WsTransport::connect(&url, Duration::from_secs(5)).unwrap();
+    let t = WsTransport::connect(&url, Duration::from_secs(30)).unwrap();
     let mut c = Client::new(cfg, t, b);
-    c.start(Duration::from_secs(10)).unwrap();
+    c.start(Duration::from_secs(30)).unwrap();
     assert!(c.capture_once().unwrap(), "first Private-mode frame: {:?}", c.log);
 
     // Number the elements exactly as the client did, then script the planner.
@@ -301,7 +301,7 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     assert!(via.iter().any(|v| v.contains("ax-press")), "{via:?}");
     let pressed = fx
         .out
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("the fixture saw no press");
     assert_eq!(pressed, "pressed name=hello from freefall");
 
@@ -380,7 +380,7 @@ impl Picture {
 
 /// The fixture's own window: its handle and `[left, top, right, bottom]`.
 fn fixture_window(target: TargetBinding) -> (isize, [i32; 4]) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some((hwnd, w)) = win::probe::windows()
             .into_iter()
@@ -434,7 +434,7 @@ fn private_picture(capture: &mut dyn Capture, target: TargetBinding) -> Picture 
 }
 
 fn fixture_target(fx: &Fixture) -> TargetBinding {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let target = loop {
         match win::find_target("freefall-fixture") {
             Ok(t) => break t,
@@ -573,17 +573,24 @@ fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
     // The agent's own Esc (tagged) twice: ignored.
     esc(freefall_windows::keys::EXTRA_INFO);
     esc(freefall_windows::keys::EXTRA_INFO);
-    std::thread::sleep(Duration::from_millis(200));
     let mut a = InputArbiter::new();
-    let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| a.observe(e, true)).collect();
-    assert!(!decisions.is_empty(), "the hooks saw nothing");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut decisions: Vec<Decision> = Vec::new();
+    while decisions.is_empty() {
+        assert!(Instant::now() < deadline, "the hooks saw nothing");
+        decisions.extend(monitor.drain().into_iter().map(|e| a.observe(e, true)));
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(decisions.iter().all(|d| *d == Decision::Ignore), "{decisions:?}");
     // The same keys untagged (as if the user pressed them): Esc twice stops everything.
     esc(0);
     esc(0);
-    std::thread::sleep(Duration::from_millis(200));
-    let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| a.observe(e, true)).collect();
-    assert!(decisions.contains(&Decision::KillAll), "{decisions:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !decisions.contains(&Decision::KillAll) {
+        assert!(Instant::now() < deadline, "Esc twice did not stop: {decisions:?}");
+        decisions.extend(monitor.drain().into_iter().map(|e| a.observe(e, true)));
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Drive mode is not reachable from the binary yet (runner.rs refuses it);
@@ -597,7 +604,7 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     win::init().unwrap();
     let fx = fixture();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let target = loop {
         match win::find_target("freefall-fixture") {
             Ok(t) => break t,
@@ -786,7 +793,7 @@ fn background_typing_delivers_to_unfocused_child_controls_and_catches_drops() {
         }
     });
 
-    let handles = rx.recv_timeout(Duration::from_secs(5)).expect("bg ui window");
+    let handles = rx.recv_timeout(Duration::from_secs(30)).expect("bg ui window");
     let [main, rich_rw, edit_pw, edit_ro, edit_extra] = handles.map(|h| HWND(h as *mut _));
 
     struct Cleanup(HWND, Option<std::thread::JoinHandle<()>>);
@@ -839,7 +846,7 @@ fn background_typing_delivers_to_unfocused_child_controls_and_catches_drops() {
         let start = std::time::Instant::now();
         while FOCUS_CLEARED.load(std::sync::atomic::Ordering::SeqCst) == seen || thread_focus() != 0 {
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                start.elapsed() < Duration::from_secs(30),
                 "the test window kept its focus"
             );
             std::thread::sleep(Duration::from_millis(10));
@@ -1171,7 +1178,7 @@ fn the_client_starts_the_bundled_brain_next_to_it_and_stops_it_on_exit() {
         .unwrap_or_else(|| panic!("{line}"));
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap_or_else(|_| panic!("{line}"));
     // ...and stopped it when it exited.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
         assert!(
             Instant::now() < deadline,
@@ -1345,7 +1352,7 @@ fn voice_mode_with_fake_parts_speaks_replies_and_obeys_the_shortcut() {
     wait_for(&rx, &mut seen, &mut proc, "the stop line", |s| {
         s.iter().any(|l| l == "stopped: Esc pressed twice")
     });
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let status = loop {
         if let Some(status) = proc.0.try_wait().expect("wait for the client") {
             break status;

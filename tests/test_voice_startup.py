@@ -14,7 +14,7 @@ def test_voice_startup_propagates_missing_audio_file(tmp_path):
         cfg = SimpleNamespace(stt="fake:fixture", partial_every_s=0.3)
         try:
             with pytest.raises(FileNotFoundError, match="missing.wav"):
-                await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 0.5)
+                await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 30)
         finally:
             await asyncio.gather(brain._voice_task, return_exceptions=True)
 
@@ -40,7 +40,7 @@ def test_cancelling_voice_startup_stops_the_audio_worker(monkeypatch):
         cfg = SimpleNamespace(stt="fake:fixture", partial_every_s=0.3)
         startup = asyncio.create_task(_voice_start(args, cfg, None, brain, lambda _: None))
         try:
-            await asyncio.wait_for(started.wait(), 1)
+            await asyncio.wait_for(started.wait(), 30)
             startup.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await startup
@@ -84,7 +84,7 @@ def test_voice_file_with_failed_transcription_reports_an_error(tmp_path, monkeyp
         cfg = SimpleNamespace(stt="openai:whisper-1", partial_every_s=10.0)
         try:
             with pytest.raises(TranscriptionFailed, match=r"could not transcribe 1 utterance \(HTTP 503\)") as err:
-                await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 10)
+                await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 30)
             assert "upstream" not in str(err.value) and "/internal" not in str(err.value)
         finally:
             await asyncio.gather(brain._voice_task, return_exceptions=True)
@@ -106,7 +106,7 @@ def test_a_failed_and_an_empty_transcript_is_a_failure_not_silence(tmp_path, mon
         cfg = SimpleNamespace(stt="openai:whisper-1", partial_every_s=10.0)
         try:
             with pytest.raises(TranscriptionFailed, match="could not transcribe 1 utterance"):
-                await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 10)
+                await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 30)
         finally:
             await asyncio.gather(brain._voice_task, return_exceptions=True)
 

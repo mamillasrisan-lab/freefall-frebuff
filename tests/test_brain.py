@@ -109,10 +109,9 @@ def test_cancelled_run_releases_held_input():
 
     async def go():
         task = asyncio.create_task(brain.run("t"))
-        for _ in range(200):
-            await asyncio.sleep(0.01)
-            if brain.executor.held.keys:
-                break
+        async with asyncio.timeout(30):
+            while not brain.executor.held.keys:
+                await asyncio.sleep(0.01)
         assert brain.executor.held.keys == ["shift"]
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

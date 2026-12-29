@@ -369,15 +369,24 @@ mod tests {
     fn a_slow_answer_keeps_calling_idle_until_it_comes() {
         // public #2555: the terminal question used to block in read_line, so
         // nothing read the brain socket and its keepalive closed the session.
+        // The answer arrives after four idle rounds, not after a sleep: a
+        // stalled runner cannot make it beat the idle loop.
+        let (go_tx, go_rx) = channel::<()>();
         let (tx, rx) = channel();
         let answer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
+            go_rx.recv().unwrap();
             tx.send(Some("\n".to_string())).unwrap();
         });
         let mut idles = 0;
-        assert_eq!(wait_for_answer(&rx, &mut || idles += 1).as_deref(), Some("\n"));
+        let got = wait_for_answer(&rx, &mut || {
+            idles += 1;
+            if idles == 4 {
+                let _ = go_tx.send(());
+            }
+        });
         answer.join().unwrap();
-        assert!(idles >= 4, "idle ran {idles} times in 400 ms");
+        assert_eq!(got.as_deref(), Some("\n"));
+        assert!(idles >= 4, "idle ran {idles} times before the answer");
         // The reader thread gone without an answer: no one answered.
         let (tx, rx) = channel::<Option<String>>();
         drop(tx);

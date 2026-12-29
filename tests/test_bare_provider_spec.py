@@ -17,7 +17,7 @@ from freefall.providers import spec_problem
 
 
 async def _next_error(ws):
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(30):
         while True:
             ev = json.loads(await ws.recv())
             assert ev["type"] != "task.updated", ev  # refused before any task exists

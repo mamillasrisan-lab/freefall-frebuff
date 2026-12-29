@@ -59,7 +59,7 @@ def test_the_third_refusal_in_a_row_ends_the_task(lines):
             b.provider.scripts = [line + "\n" for line in lines] + ['click 40 40\ndone "ok"\n']
             work = asyncio.create_task(b.run("press the button"))
             got = await serve(ws, work, lambda line, i: "off_target_window")
-            result = await asyncio.wait_for(work, 5)
+            result = await asyncio.wait_for(work, 30)
             assert result.status == "stopped", result
             assert got == lines  # the fourth turn never came
             assert len(asked) == MAX_RECOVERIES + 1 == 3
@@ -80,7 +80,7 @@ def test_a_step_that_runs_starts_the_count_again():
                 work,
                 lambda line, i: "off_target_window" if line in ("click 10 10", "click 20 20", "click 40 40") else None,
             )
-            result = await asyncio.wait_for(work, 8)
+            result = await asyncio.wait_for(work, 30)
             assert got == lines + ["click 50 50", 'done "ok"']
             assert result.status == "done", result
 
@@ -96,7 +96,7 @@ def test_a_refused_click_is_told_as_maybe_half_done_never_as_not_run(line):
             asked = []
             work = asyncio.create_task(planner(s, line, asked=asked).run("press the button"))
             got = await serve(ws, work, lambda sent, i: "off_target_window" if i == 0 else None)
-            assert (await asyncio.wait_for(work, 5)).status == "done"
+            assert (await asyncio.wait_for(work, 30)).status == "done"
             assert got[0] == line and len(asked) == 2
             assert "It may have been partly done, so look at the new screenshot" in asked[1]
             assert "did not run" not in asked[1] and REJECTED_FEEDBACK not in asked[1]
@@ -112,7 +112,7 @@ def test_a_key_that_was_refused_is_told_as_not_run():
             asked = []
             work = asyncio.create_task(planner(s, "press down", asked=asked).run("press the button"))
             await serve(ws, work, lambda sent, i: "off_target_window" if i == 0 else None)
-            assert (await asyncio.wait_for(work, 5)).status == "done"
+            assert (await asyncio.wait_for(work, 30)).status == "done"
             assert "press down did not run: another window is in front there" in asked[1]
             assert "partly done" not in asked[1]
 
@@ -124,7 +124,7 @@ def test_the_lines_after_a_refused_one_never_reach_the_client():
         async with client("background", target_app="FixtureApp", platform="windows") as (ws, s):
             work = asyncio.create_task(planner(s, "click 10 10\nclick 30 30\npress enter").run("press the button"))
             got = await serve(ws, work, lambda sent, i: "off_target_window" if i == 0 else None)
-            assert (await asyncio.wait_for(work, 5)).status == "done"
+            assert (await asyncio.wait_for(work, 30)).status == "done"
             assert got == ["click 10 10", "click 10 10", 'done "ok"']
 
     asyncio.run(run())
@@ -136,7 +136,7 @@ def test_a_refused_drag_still_ends_the_task():
             asked = []
             work = asyncio.create_task(planner(s, "drag 10 10 50 50", asked=asked).run("move the slider"))
             got = await serve(ws, work, lambda sent, i: "off_target_window")
-            assert (await asyncio.wait_for(work, 5)).status == "stopped"
+            assert (await asyncio.wait_for(work, 30)).status == "stopped"
             assert got == ["drag 10 10 50 50"] and len(asked) == 1
 
     asyncio.run(run())
@@ -180,7 +180,7 @@ def test_a_refused_text_with_a_return_counts_as_sent(confirmations):
             work = asyncio.create_task(b.run("send Sam a message in the chat"))
             asks = []
             got = await serve_asking(ws, work, lambda line, i: "off_target_window" if i == 0 else None, asks)
-            assert (await asyncio.wait_for(work, 5)).status == "done"
+            assert (await asyncio.wait_for(work, 30)).status == "done"
             assert got == ['type "a\\nb"', 'type "a\\nb"', 'done "sent"']
             again = [summary for before, summary in asks if before == 1]
             assert again and "sends again" in again[-1], asks
@@ -198,7 +198,7 @@ def test_control_a_refused_key_posted_nothing_and_does_not_count_as_sent():
             work = asyncio.create_task(b.run("send Sam a message in the chat"))
             asks = []
             got = await serve_asking(ws, work, lambda line, i: "off_target_window" if i == 0 else None, asks)
-            assert (await asyncio.wait_for(work, 5)).status == "done"
+            assert (await asyncio.wait_for(work, 30)).status == "done"
             assert got == ["press enter", "press enter", 'done "sent"']
             assert not any("sends again" in summary for _, summary in asks), asks
 

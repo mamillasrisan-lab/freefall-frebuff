@@ -24,7 +24,7 @@ async def _created(platform, provider):
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
             await ws.send(json.dumps({"type": "session.create", "data": create}))
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(30):
                 while True:
                     event = json.loads(await ws.recv())
                     assert event["type"] != "error", event

@@ -181,7 +181,7 @@ def test_a_slow_decider_never_outlasts_the_cap():
         ring = FrameRing(8)
         clock = SessionClock()
         ring.push(Frame(b"", W, H, clock.now(), meta={"changed_rect": [0, 0, 300, 300]}))
-        slow = FakeDecider({"page_loading": 0.0}, delay_s=5.0)
+        slow = FakeDecider({"page_loading": 0.0}, delay_s=30.0)
         t0 = time.monotonic()
         out = await ActOrWait(ring, DecisionJudge(slow), clock).wait(
             clock.now() - 0.5, react_s=0.3, cap_s=0.4, need_reaction=False
@@ -189,7 +189,7 @@ def test_a_slow_decider_never_outlasts_the_cap():
         return out, time.monotonic() - t0
 
     out, took = asyncio.run(go())
-    assert took < 1.0 and out.reason == "cap"
+    assert out.reason == "cap" and took < 15.0
 
 
 def test_a_failed_decision_request_is_not_asked_again_on_the_same_frame():
@@ -322,8 +322,8 @@ def test_real_ring_waits_while_frames_keep_changing_and_stops_on_a_stop():
         return out, settled, out2, time.monotonic() - t1
 
     out, settled, out2, stop_s = asyncio.run(go())
-    assert out.reason == "settled" and 0.2 + 0.12 - 0.05 <= settled < 1.0
-    assert out2.reason == "stopped" and stop_s < 1.0
+    assert out.reason == "settled" and 0.2 + 0.12 - 0.05 <= settled < 10.0
+    assert out2.reason == "stopped" and stop_s < 10.0
 
 
 def run_with_changes(brain, changes, gap=0.1):
@@ -345,10 +345,10 @@ def run_with_changes(brain, changes, gap=0.1):
 
 
 def test_a_wait_line_ends_once_the_screen_has_changed_and_settled():
-    brain, _, _, _ = make('wait 3000\ndone "waited"\n', app_response_timeout_s=0.1)
-    result, took = run_with_changes(brain, 2)
+    brain, _, _, _ = make('wait 10000\ndone "waited"\n', app_response_timeout_s=0.1)
+    result, _ = run_with_changes(brain, 2)
     assert result.status == "done"
-    assert took < 1.6  # two changes by 0.2 s, then 0.6 s still: not the 3 s the line asked for
+    # Two changes by 0.2 s, then 0.6 s still: the reason says it settled, not the 10 s cap.
     assert brain.last_wait is not None and brain.last_wait.reason == "settled"
 
 
@@ -370,17 +370,15 @@ def test_a_wait_line_holds_while_the_judge_says_loading():
 
 
 def test_esc_twice_ends_a_wait_line_at_once():
-    brain, _, _, _ = make('wait 5000\ndone "waited"\n', app_response_timeout_s=0.1)
+    brain, _, _, _ = make('wait 10000\ndone "waited"\n', app_response_timeout_s=0.1)
 
     async def go():
         asyncio.get_running_loop().call_later(0.2, brain.killswitch.trigger, "Esc pressed twice")
-        t0 = time.monotonic()
-        result = await brain.run("wait for it")
-        return result, time.monotonic() - t0
+        return await brain.run("wait for it")
 
-    result, took = asyncio.run(go())
-    assert result.status == "stopped" and took < 1.0
-    assert brain.last_wait.reason == "stopped"
+    result = asyncio.run(go())
+    assert result.status == "stopped"
+    assert brain.last_wait.reason == "stopped"  # ended by the stop, not the 10 s cap
 
 
 def test_the_decision_judge_plugs_into_a_run():

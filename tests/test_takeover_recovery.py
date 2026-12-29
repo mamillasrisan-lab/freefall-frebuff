@@ -125,7 +125,7 @@ def test_a_takeover_on_the_last_turn_ends_the_run_as_stopped():
 
 def test_a_takeover_past_the_deadline_ends_the_run_instead_of_waiting():
     brain, provider, _ = make(["click 10 10\n", 'say "going on"\n'], idle=Idle(0.0), max_seconds=1.0)
-    result = asyncio.run(asyncio.wait_for(brain.run("open the window"), 5))
+    result = asyncio.run(asyncio.wait_for(brain.run("open the window"), 30))
     assert result.status == "stopped" and result.summary == "the user took over"
     assert "time limit" in (result.error or "")
 

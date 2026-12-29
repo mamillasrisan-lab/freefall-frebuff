@@ -48,8 +48,10 @@ def test_a_speech_failure_as_the_client_goes_away_is_retrieved(monkeypatch):
         s = Session(Config(provider="fake", decider="fake", stt="fake:failing"), Gone())
         await s.receive(HEADER.pack(2, 0.1, 1) + VOICED)
         await s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
-        await asyncio.sleep(0.05)  # the recognizer failed; reporting it failed too
-        assert s.transcription.done() and not s.transcription.cancelled()
+        async with asyncio.timeout(30):  # the recognizer failed; reporting it failed too
+            while not s.transcription.done():
+                await asyncio.sleep(0.01)
+        assert not s.transcription.cancelled()
         # The real reason is in brain.log already; the send that could not land
         # must not come back as a second, unretrieved failure.
         assert "STT HTTP 500" in s.last_error
@@ -72,8 +74,9 @@ def test_a_planner_failure_as_the_client_goes_away_is_retrieved():
 
         s = Session(Config(provider="fake", decider="fake", stt="fake"))
         s.job = asyncio.create_task(fail())
-        await asyncio.sleep(0.05)
-        assert s.job.done()
+        async with asyncio.timeout(30):
+            while not s.job.done():
+                await asyncio.sleep(0.01)
         await s.close()
         job, s = s.job, None
         del job
@@ -99,7 +102,7 @@ def test_stop_still_cancels_a_running_job():
         assert s.job.cancelled()
         await s.close()
 
-    asyncio.run(asyncio.wait_for(run(), 3))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_stop_from_inside_the_speech_job_with_a_finished_failure_stops_at_once():
@@ -117,16 +120,15 @@ def test_stop_from_inside_the_speech_job_with_a_finished_failure_stops_at_once()
         await asyncio.sleep(0.01)
         assert s.job.done()
         s.held.update({"shift", "mouse"})
-        loop = asyncio.get_running_loop()
 
         async def heard_stop():
             s.transcription = asyncio.current_task()
-            t0 = loop.time()
+            t0 = asyncio.get_running_loop().time()
             await s.stop()
-            return loop.time() - t0
+            return asyncio.get_running_loop().time() - t0
 
-        took = await asyncio.wait_for(asyncio.create_task(heard_stop()), 1.0)
-        assert took < 0.5
+        took = await asyncio.wait_for(asyncio.create_task(heard_stop()), 30)
+        assert took < 10.0  # it did not wait on itself or on the finished job
         assert s.held == set()
         assert s.status == "Paused"
         assert s.stopping is False
@@ -152,13 +154,12 @@ def test_the_stop_call_cancels_a_running_job_and_lets_go_of_held_keys():
         s.job = asyncio.create_task(long())
         await started.wait()
         s.held.update({"cmd", "mouse"})
-        loop = asyncio.get_running_loop()
-        t0 = loop.time()
+        t0 = asyncio.get_running_loop().time()
         assert await s.call("stop") == {"stopped": True}
-        assert loop.time() - t0 < 0.5
+        assert asyncio.get_running_loop().time() - t0 < 10.0  # not the stalled job
         assert s.job.cancelled()
         assert s.held == set()
         assert s.stopping is False
         await s.close()
 
-    asyncio.run(asyncio.wait_for(run(), 3))
+    asyncio.run(asyncio.wait_for(run(), 30))

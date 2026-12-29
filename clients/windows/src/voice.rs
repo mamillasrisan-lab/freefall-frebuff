@@ -1067,7 +1067,7 @@ mod tests {
         mic.start().unwrap();
         let mut vad = EndpointDetector::new();
         let mut utterances = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while utterances.len() < 2 && Instant::now() < deadline {
             let chunk = mic.read(Duration::from_millis(10)).unwrap().expect("a frame");
             if let Some(u) = vad.push(&chunk) {
@@ -1449,7 +1449,7 @@ mod tests {
                 indicator: &mut indicator,
                 hotkey: &mut hotkey,
                 output: &mut |l| output.push(l),
-                task_budget: Duration::from_secs(5),
+                task_budget: Duration::from_secs(30),
             },
         );
         assert!(result.is_ok(), "{result:?} {:?}", output);
@@ -1543,7 +1543,7 @@ mod tests {
                 indicator: &mut indicator,
                 hotkey: &mut hotkey,
                 output: &mut |l| output.push(l),
-                task_budget: Duration::from_secs(5),
+                task_budget: Duration::from_secs(30),
             },
         );
         assert!(result.is_ok(), "{result:?} {output:?}");

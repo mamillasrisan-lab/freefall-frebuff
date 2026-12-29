@@ -75,7 +75,7 @@ async def _client(platform: str, monkeypatch):
 
 
 async def _recv_until(ws, target_type: str, seen: list[dict]) -> dict:
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(30):
         while True:
             event = json.loads(await ws.recv())
             seen.append(event)

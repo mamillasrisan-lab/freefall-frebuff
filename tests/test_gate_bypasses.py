@@ -61,7 +61,7 @@ async def replay(monkeypatch, elements, script, task="Tidy up.", focus=None, mod
             await send(ws, "client.state", held=[], frontmost_app="FixtureApp", pointer=dict(x=1, y=1), ax_focus=focus)
         await asyncio.sleep(0.05)
         await send(ws, "input.text.append", text=task)
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(30):
             while True:
                 event = json.loads(await ws.recv())
                 kind, data = event["type"], event["data"]

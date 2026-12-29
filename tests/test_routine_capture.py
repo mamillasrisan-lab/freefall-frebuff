@@ -29,7 +29,7 @@ async def begin(client, *, plan=None, timeout=0.3):
     await client.register(plan)
     client.reply = None
     await client.receive("input.text.append", text="run weekly report")
-    await asyncio.wait_for(client.blocked.wait(), 2)
+    await asyncio.wait_for(client.blocked.wait(), 30)
     assert client.lines == ['type #1 "Jev"']
 
 
@@ -39,13 +39,13 @@ async def acknowledge(client):
         "computer.command.results", results=[dict(cmd_id=client.commands[0]["cmd_id"], at=0.5, ok=True)]
     )
     # Wait for the brain to record receipt time before sending a queued JPEG.
-    async with asyncio.timeout(2):
+    async with asyncio.timeout(30):
         while client.session.planning._last_dispatch_t is None:
             await asyncio.sleep(0)
 
 
 async def finish(client, state, target=None):
-    await asyncio.wait_for(client.session.job, 2)
+    await asyncio.wait_for(client.session.job, 30)
     assert client.lines == ['type #1 "Jev"'] + ([f"press #{target}"] if target else [])
     assert client.data("task.updated")[-1]["state"] == state
 
@@ -188,7 +188,7 @@ def test_replacement_gets_time_to_supply_its_own_metadata(tmp_path, monkeypatch,
             await begin(client, timeout=1 if mode != "late-stale" else 0.3)
             await acknowledge(client)
             await frame(client, 7, captured=None if mode in ("legacy", "late-stale") else 0.6)
-            await asyncio.wait_for(replaced.wait(), 2)
+            await asyncio.wait_for(replaced.wait(), 30)
             if mode == "newer-table":
                 await frame(client, 9, captured=0.7)
                 await finish(client, "done", 9)

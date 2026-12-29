@@ -38,7 +38,7 @@ async def send(ws, kind, **data):
 
 
 async def until(ws, kind, **fields):
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(30):
         while True:
             event = json.loads(await ws.recv())
             assert event["session"] and event["id"] and event["ts"] >= 0
@@ -301,7 +301,7 @@ def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):
         monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "test.sock")
         task = asyncio.create_task(server.serve("127.0.0.1", 0, Config()))
         try:
-            uri = f"ws://127.0.0.1:{await asyncio.wait_for(ready, 5)}/v1/session"
+            uri = f"ws://127.0.0.1:{await asyncio.wait_for(ready, 30)}/v1/session"
             with pytest.raises(InvalidStatus) as error:
                 await connect(uri, origin="https://example.invalid", proxy=None)
             assert error.value.response.status_code == 403
@@ -549,7 +549,7 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
         monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "test.sock")
         task = asyncio.create_task(server.serve("127.0.0.1", 0, Config()))
         try:
-            port = await asyncio.wait_for(ready, 5)
+            port = await asyncio.wait_for(ready, 30)
 
             async def send(data: bytes) -> None:
                 reader, writer = await asyncio.open_connection("127.0.0.1", port)
@@ -565,10 +565,9 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
             await asyncio.sleep(0.2)
             assert [r.getMessage() for r in records] == []
             await send(b"NOT HTTP\r\n\r\n")  # a broken client, not a probe
-            for _ in range(50):
-                if records:
-                    break
-                await asyncio.sleep(0.02)
+            async with asyncio.timeout(30):
+                while not records:
+                    await asyncio.sleep(0.02)
             assert [r.getMessage() for r in records] == ["opening handshake failed"]
             assert records[0].exc_info is not None
         finally:
@@ -687,10 +686,9 @@ def test_serve_says_listening_only_after_the_bind(monkeypatch):
         said = []
         task = asyncio.create_task(server.serve("127.0.0.1", 0, Config(), on_listening=lambda: said.append(True)))
         try:
-            for _ in range(100):
-                if said:
-                    break
-                await asyncio.sleep(0.05)
+            async with asyncio.timeout(30):
+                while not said:
+                    await asyncio.sleep(0.05)
             assert said == [True]
         finally:
             task.cancel()
@@ -710,7 +708,7 @@ def test_live_without_a_key_keeps_the_socket_and_says_which_key(monkeypatch):
     async def run():
         async with client() as (ws, s):
             await send(ws, "live.start", provider="gemini-live:gemini-4-live")
-            async with asyncio.timeout(3):
+            async with asyncio.timeout(30):
                 while True:
                     event = json.loads(await ws.recv())
                     assert event["type"] != "error", event

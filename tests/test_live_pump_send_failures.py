@@ -40,7 +40,7 @@ def test_a_failed_audio_send_stops_live_with_a_reason():
 
         agent.backend.send_audio = refuse
         agent.feed_audio(tone(0.1))
-        await asyncio.wait_for(pump(agent, "_audio"), 2)
+        await asyncio.wait_for(pump(agent, "_audio"), 30)
 
         assert s.live is None  # Live is off, not showing on with a dead mic
         last = states(s)[-1]
@@ -48,7 +48,7 @@ def test_a_failed_audio_send_stops_live_with_a_reason():
         assert last["error"] == "Live stopped: audio could not be sent"
         assert any("audio: ConnectionError" in e for e in agent.metrics.errors)
 
-    asyncio.run(asyncio.wait_for(run(), 5))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_a_failed_frame_send_stops_live_with_a_reason():
@@ -63,7 +63,7 @@ def test_a_failed_frame_send_stops_live_with_a_reason():
 
         agent.backend.send_frame = refuse
         s.ring.push(Frame(jpeg(), 1280, 831, s.clock.now()))
-        await asyncio.wait_for(pump(agent, "_frames"), 2)
+        await asyncio.wait_for(pump(agent, "_frames"), 30)
 
         assert s.live is None
         last = states(s)[-1]
@@ -71,7 +71,7 @@ def test_a_failed_frame_send_stops_live_with_a_reason():
         assert last["error"] == "Live stopped: screen could not be sent"
         assert any("screen: ConnectionError" in e for e in agent.metrics.errors)
 
-    asyncio.run(asyncio.wait_for(run(), 5))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_a_refused_frame_is_still_not_an_error():
@@ -91,8 +91,10 @@ def test_a_refused_frame_is_still_not_an_error():
 
         agent.backend.send_frame = skip
         s.ring.push(Frame(jpeg(), 1280, 831, s.clock.now()))
-        await asyncio.sleep(0.3)
-        assert calls and s.live is agent
+        async with asyncio.timeout(30):
+            while not calls:
+                await asyncio.sleep(0.01)
+        assert s.live is agent
         await s.live_stop()
 
-    asyncio.run(asyncio.wait_for(run(), 5))
+    asyncio.run(asyncio.wait_for(run(), 30))

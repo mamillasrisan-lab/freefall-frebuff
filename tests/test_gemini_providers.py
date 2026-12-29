@@ -883,7 +883,7 @@ def test_live_failed_goaway_rotation_closes_socket_and_raises():
                 await session.recv_message()  # sessionResumptionUpdate
                 await session.recv_message()  # goAway
                 with pytest.raises(ProviderError, match="rotation failed"):
-                    await asyncio.wait_for(session.recv_message(), timeout=0.5)
+                    await asyncio.wait_for(session.recv_message(), timeout=30)
                 assert second.__aexit__.await_count == 1
                 assert session._ws is None
 

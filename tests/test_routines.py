@@ -85,7 +85,7 @@ class App:
 
     async def ask(self, text="run weekly report", **kwargs):
         await self.receive("input.text.append", text=text, **kwargs)
-        await asyncio.wait_for(self.session.job, timeout=4)
+        await asyncio.wait_for(self.session.job, timeout=30)
         return self.data("task.updated")[-1]
 
 
@@ -218,7 +218,7 @@ def test_escape_and_busy_during_replay(tmp_path, monkeypatch, waiting):
                 client.reply = None
             await client.register(send_plan())
             await client.receive("input.text.append", text="run weekly report")
-            await asyncio.wait_for(client.blocked.wait(), 2)
+            await asyncio.wait_for(client.blocked.wait(), 30)
             with pytest.raises(ValueError, match="busy"):
                 await client.session.start("run weekly report", user=True)
             await client.receive("computer.input.nack", scope="escape", cmd_ids=[], released=[])
@@ -479,7 +479,7 @@ def test_replay_resolves_its_first_step_on_a_frame_from_after_the_hold(tmp_path,
             await client.receive("client.state", **state)
             client.frame(dict(FIELD, n=9), dict(BUTTON, n=7))
             client.after = lambda c: c.frame(dict(BUTTON, n=8))
-            await asyncio.wait_for(client.session.job, timeout=4)
+            await asyncio.wait_for(client.session.job, timeout=30)
             assert client.lines == ['type #9 "Jev"', "press #8"]
 
     asyncio.run(run())
@@ -511,15 +511,16 @@ def test_a_stop_during_the_frame_hold_ends_the_replay_as_stopped(tmp_path, monke
             state = dict(held=[], frontmost_app=None, pointer={"x": 1, "y": 1})
             await client.receive("client.state", frames_held=HELD, frames_held_since=1.0, **state)
             await client.receive("input.text.append", text="run weekly report")
-            await asyncio.sleep(0.2)
-            assert client.session.planning is not None
+            async with asyncio.timeout(30):
+                while client.session.planning is None:
+                    await asyncio.sleep(0.01)
             stop(client.session.planning, how)
             # The hold ends with a frame no step resolves on: without the check
             # after the wait, an interrupt handed off to a new planner.
             await asyncio.sleep(0.2)
             await client.receive("client.state", **state)
             client.frame(dict(BUTTON, n=9, title="Unrelated"))
-            await asyncio.wait_for(client.session.job, timeout=4)
+            await asyncio.wait_for(client.session.job, timeout=30)
             assert_stopped(client, [])
 
     asyncio.run(run())
@@ -535,10 +536,11 @@ def test_a_stop_during_the_element_table_wait_ends_the_replay_as_stopped(tmp_pat
             client.session.clock.t0_mono -= 0.05
             client.session.media(HEADER.pack(1, 0.1, seq) + jpeg())
             await client.receive("input.text.append", text="run weekly report")
-            await asyncio.sleep(0.05)
-            assert client.session.planning is not None
+            async with asyncio.timeout(30):
+                while client.session.planning is None:
+                    await asyncio.sleep(0.01)
             stop(client.session.planning, how)
-            await asyncio.wait_for(client.session.job, timeout=4)
+            await asyncio.wait_for(client.session.job, timeout=30)
             assert_stopped(client, [])
 
     asyncio.run(run())

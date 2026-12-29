@@ -21,7 +21,7 @@ def test_stalled_query_closes_without_retry_or_local_fallback(monkeypatch, op, s
         monkeypatch.setattr(mcp, "QUERY_TIMEOUT", 0.01, raising=False)
         bridge = mcp.Bridge()
         with pytest.raises(TimeoutError, match="Brain control query timed out"):
-            await asyncio.wait_for(bridge.call(op), timeout=1)
+            await asyncio.wait_for(bridge.call(op), timeout=30)
         writer.close.assert_called_once()
         writer.write.assert_called_once()
         connect.assert_awaited_once()
@@ -42,7 +42,7 @@ def test_windows_reply_and_unbounded_task_submission(monkeypatch, op):
         if op == "run_task":
             monkeypatch.setattr(mcp, "QUERY_TIMEOUT", 0)
         asyncio.get_running_loop().call_soon(reader.feed_data, b'{"value": "ready"}\n')
-        assert await asyncio.wait_for(bridge.call(op), timeout=1) == "ready"
+        assert await asyncio.wait_for(bridge.call(op), timeout=30) == "ready"
         writer.close.assert_called_once()
 
     asyncio.run(run())

@@ -535,7 +535,7 @@ def test_probe_2_closing_live_stops_a_list_it_delegated():
         finally:
             await s.close()
 
-    asyncio.run(asyncio.wait_for(run(), 5))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 def test_the_live_note_names_every_task_of_a_delegated_list():
@@ -553,17 +553,16 @@ def test_the_live_note_names_every_task_of_a_delegated_list():
             s.live.backend.send_text = AsyncMock()
             got = await s.live.tool_task("delegate", "1. open Notes\n2. open Safari\nkeep going if one fails")
             await s.list_job
-            for _ in range(20):
-                if s.live.backend.send_text.await_args_list:
-                    break
-                await asyncio.sleep(0.01)
+            async with asyncio.timeout(30):
+                while not s.live.backend.send_text.await_args_list:
+                    await asyncio.sleep(0.01)
             note = s.live.backend.send_text.await_args_list[-1].args[0]
             first, second = got["task_id"], got["list"][1]
             assert "task list ended" in note and f"#{first} done" in note and f"#{second} stopped" in note
         finally:
             await s.close()
 
-    asyncio.run(asyncio.wait_for(run(), 5))
+    asyncio.run(asyncio.wait_for(run(), 30))
 
 
 @pytest.mark.parametrize(

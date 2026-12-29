@@ -129,7 +129,7 @@ def test_reload_with_a_browser_in_front_runs_locally(monkeypatch):
             assert c["line"] == "press cmd+r"
             await ack(ws, c)
             await until(ws, "task.updated", state="done")
-            await asyncio.wait_for(s.job, 1)
+            await asyncio.wait_for(s.job, 30)
 
     asyncio.run(run())
     assert net.calls == []

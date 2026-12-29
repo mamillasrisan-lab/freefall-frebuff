@@ -79,7 +79,7 @@ async def replay(monkeypatch, elements, script, task, risk, platform="macos"):
         await send(ws, "ax.elements", **payload(*elements))
         await asyncio.sleep(0.05)
         await send(ws, "input.text.append", text=task)
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(30):
             while True:
                 event = json.loads(await ws.recv())
                 kind, data = event["type"], event["data"]

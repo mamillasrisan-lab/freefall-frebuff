@@ -101,7 +101,7 @@ def test_esc_twice_during_a_replay_stops_before_the_next_step(tmp_path, monkeypa
             await client.register()  # type into Search, then press Search
             client.reply = None  # hold the first step's acknowledgement
             await client.receive("input.text.append", text="run weekly report")
-            await asyncio.wait_for(client.blocked.wait(), 2)
+            await asyncio.wait_for(client.blocked.wait(), 30)
             assert client.lines == ['type #1 "Jev"']
             await client.receive("computer.input.nack", scope="escape", cmd_ids=[], released=[])
             assert client.session.job.cancelled()

@@ -97,7 +97,7 @@ STREAMS = {
 }
 
 
-async def _sse_server(accepted: list, hold: float = 0.05, closed: list | None = None):
+async def _sse_server(accepted: list, hold: float = 0.05, closed: list | None = None, terminated: list | None = None):
     """HTTP/1.1 on loopback: each POST gets its stream in chunks, and the
     chunked body's end follows the last event `hold` seconds later (a moment,
     as over a network, or a server that keeps the body open). Counts the TCP
@@ -129,6 +129,8 @@ async def _sse_server(accepted: list, hold: float = 0.05, closed: list | None = 
                     await asyncio.sleep(hold)
                 writer.write(b"0\r\n\r\n")
                 await writer.drain()
+                if terminated is not None:
+                    terminated.append(1)
         except (asyncio.IncompleteReadError, ConnectionError):
             if closed is not None:
                 closed.append(1)
@@ -191,19 +193,21 @@ def test_a_body_held_open_after_the_last_event_delays_nothing_and_is_closed(monk
     monkeypatch.setattr(_http, "DRAIN_S", 0.3)
 
     async def go():
-        accepted, closed = [], []
-        server = await _sse_server(accepted, hold=5.0, closed=closed)
+        accepted, closed, terminated = [], [], []
+        server = await _sse_server(accepted, hold=30.0, closed=closed, terminated=terminated)
         base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
         out = {}
         try:
             for p in _providers(base):
                 closed.clear()
-                t0 = asyncio.get_running_loop().time()
+                terminated.clear()
                 text = "".join([t async for t in p.stream([Message("user", "hi")])])
-                took = asyncio.get_running_loop().time() - t0
+                before_body_end = not terminated  # the stream ended before the server finished the body
                 await _finished()
-                await asyncio.sleep(0.1)  # the server sees the close
-                out[type(p).__name__] = (text, took < 0.25, len(closed))
+                async with asyncio.timeout(30):
+                    while not closed:
+                        await asyncio.sleep(0.01)
+                out[type(p).__name__] = (text, before_body_end, len(closed))
                 await _http.aclose_all()
         finally:
             server.close()
@@ -219,10 +223,11 @@ def test_cancelling_during_the_drain_closes_the_connection_at_once(monkeypatch):
     is still being read: the read stops at once and the connection is closed,
     with no error and no wait for the server."""
     monkeypatch.setattr(_http, "_clients", {})
+    monkeypatch.setattr(_http, "DRAIN_S", 30)  # waiting out the drain takes 30 s, not ~1 s
 
     async def go():
         accepted, closed = [], []
-        server = await _sse_server(accepted, hold=5.0, closed=closed)
+        server = await _sse_server(accepted, hold=30.0, closed=closed)
         base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
         out = {}
         try:
@@ -230,13 +235,15 @@ def test_cancelling_during_the_drain_closes_the_connection_at_once(monkeypatch):
                 closed.clear()
                 assert "".join([t async for t in p.stream([Message("user", "hi")])]) == "wait 1\n"
                 (task,) = _http._finishing
-                await asyncio.sleep(0.05)  # inside the drain now
+                await asyncio.sleep(0)  # inside the drain now
                 t0 = asyncio.get_running_loop().time()
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
                 took = asyncio.get_running_loop().time() - t0
-                await asyncio.sleep(0.1)
-                out[type(p).__name__] = (task.cancelled(), took < 0.2, len(closed), len(_http._finishing))
+                async with asyncio.timeout(30):
+                    while not closed:
+                        await asyncio.sleep(0.01)
+                out[type(p).__name__] = (task.cancelled(), took < 10, len(closed), len(_http._finishing))
                 await _http.aclose_all()
         finally:
             server.close()
@@ -257,13 +264,15 @@ def test_a_stopped_reply_is_closed_at_once_without_a_drain(monkeypatch):
 
     async def go():
         accepted, closed = [], []
-        server = await _sse_server(accepted, hold=5.0, closed=closed)
+        server = await _sse_server(accepted, hold=30.0, closed=closed)
         base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
         try:
             stream = _providers(base)[0].stream([Message("user", "hi")])
             assert await anext(stream) == "wait 1\n"
             await stream.aclose()  # what the loop does on a stop
-            await asyncio.sleep(0.1)
+            async with asyncio.timeout(30):
+                while not closed:
+                    await asyncio.sleep(0.01)
             return len(closed), len(_http._finishing)
         finally:
             server.close()
@@ -374,7 +383,7 @@ async def _over_the_wire(cfg, work):
         async with unix_serve(hub.websocket, tmp + "/ws"):
             async with unix_connect(tmp + "/ws", uri="ws://localhost/v1/session") as ws:
                 await ws.send(json.dumps({"type": "session.create", "data": {"mode": "dry-run", "modes": ["dry-run"]}}))
-                async with asyncio.timeout(5):
+                async with asyncio.timeout(30):
                     while json.loads(await ws.recv())["type"] != "session.created":
                         pass
                 await work(ws, next(iter(hub.sessions)))
@@ -412,8 +421,9 @@ def test_the_memory_sync_after_session_created_opens_the_connections(monkeypatch
         await asyncio.sleep(0.2)
         assert conftest.WARMED == []  # still nothing before the client goes on
         await ws.send(json.dumps({"type": "memory.set", "data": {"text": ""}}))
-        await asyncio.sleep(0.2)
-        if s.connecting:
+        async with asyncio.timeout(30):
+            while s.connecting is None:
+                await asyncio.sleep(0.01)
             await s.connecting
 
     assert asyncio.run(_over_the_wire(Config(**KEYED), sync)) == [

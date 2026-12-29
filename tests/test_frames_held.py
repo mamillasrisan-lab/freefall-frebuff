@@ -56,7 +56,7 @@ def test_no_turn_plans_on_a_frame_from_before_the_hold():
             assert not waiting.done()  # flowing again, but only the old frame so far
             await ws.send(frame(seq=18))
             await send(ws, "media.frame.meta", seq=18, display=7)
-            assert await asyncio.wait_for(waiting, 3) is None
+            assert await asyncio.wait_for(waiting, 30) is None
             assert s.ring.newest().seq == 18
 
     asyncio.run(run())
@@ -69,7 +69,7 @@ def test_the_run_stops_and_names_the_cause_when_frames_stay_held():
             b = s.brain(planning=True)
             b.cfg.frames_held_max_s = 0.2
             assert await b._wait_frames() == NO_ACCESS
-            result = await asyncio.wait_for(b.run("click the Save button"), 10)
+            result = await asyncio.wait_for(b.run("click the Save button"), 30)
             assert result.status == "error"
             assert "stopped sending the screen" in result.error and "Accessibility is off" in result.error
             assert result.commands == 0
@@ -156,7 +156,7 @@ def test_an_instant_command_waits_for_a_frame_from_after_the_hold():
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "press control+tab"
             await ack(ws, c)
-            await asyncio.wait_for(s.job, 2)
+            await asyncio.wait_for(s.job, 30)
 
     asyncio.run(run())
 
@@ -176,7 +176,7 @@ def test_an_instant_command_does_nothing_and_names_a_hold_that_lasts():
             await send(ws, "input.text.append", text="next tab")
             err = await until(ws, "error", code="instant")
             assert "stopped sending the screen" in err["message"] and "Accessibility is off" in err["message"]
-            await asyncio.wait_for(s.job, 2)
+            await asyncio.wait_for(s.job, 30)
             assert not s.acted
 
     asyncio.run(run())
